@@ -1,4 +1,9 @@
-# TourMetry
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="custom_components/tourmetry/brand/dark_logo@2x.png">
+    <img src="custom_components/tourmetry/brand/logo@2x.png" alt="TourMetry" width="440">
+  </picture>
+</p>
 
 **TourMetry** is a Home Assistant custom integration that turns vehicle location history from InfluxDB into a clear trip log: routes on a map, duration, distance and average consumption for electric, combustion and plug-in hybrid vehicles.
 
@@ -71,8 +76,9 @@ The M0 tests run without a full Home Assistant installation. CI additionally run
 ## Repository layout
 
 ```text
-custom_components/tourmetry/   Home Assistant integration (Python + built panel assets)
+custom_components/tourmetry/   Home Assistant integration (Python, built panel assets, brand images)
 frontend/                      Lit + TypeScript + Vite source for the sidebar panel
+docs/assets/                   Brand sources and GitHub avatar/social-preview images
 tests/                         Unit tests for bootstrap, config flow and repository metadata
 .github/workflows/ci.yml       Lint, tests, frontend build, hassfest and HACS validation
 hacs.json                      HACS metadata

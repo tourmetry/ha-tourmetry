@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import struct
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +74,40 @@ def test_frontend_bundle_is_committed() -> None:
     assert bundle.stat().st_size > 10_000
     content = bundle.read_text(encoding="utf-8")
     assert "tourmetry-panel" in content
+
+
+def test_brand_assets_have_required_dimensions() -> None:
+    brand_dir = INTEGRATION_DIR / "brand"
+    expected_sizes = {
+        "icon.png": (256, 256),
+        "icon@2x.png": (512, 512),
+        "logo.png": (512, 128),
+        "logo@2x.png": (1024, 256),
+        "dark_logo.png": (512, 128),
+        "dark_logo@2x.png": (1024, 256),
+    }
+
+    for filename, expected_size in expected_sizes.items():
+        path = brand_dir / filename
+        assert path.is_file(), f"Missing brand asset: {filename}"
+        header = path.read_bytes()[:24]
+        assert header[:8] == b"\x89PNG\r\n\x1a\n"
+        assert struct.unpack(">II", header[16:24]) == expected_size
+
+
+def test_github_brand_preview_assets_have_required_dimensions() -> None:
+    assets_dir = ROOT / "docs" / "assets"
+    expected_sizes = {
+        "github-avatar.png": (1024, 1024),
+        "github-social-preview.png": (1280, 640),
+    }
+
+    for filename, expected_size in expected_sizes.items():
+        path = assets_dir / filename
+        assert path.is_file(), f"Missing GitHub asset: {filename}"
+        header = path.read_bytes()[:24]
+        assert header[:8] == b"\x89PNG\r\n\x1a\n"
+        assert struct.unpack(">II", header[16:24]) == expected_size
 
 
 def test_translations_have_matching_keys() -> None:

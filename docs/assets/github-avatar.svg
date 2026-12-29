@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="TourMetry">
+  <defs>
+    <linearGradient id="tm-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#13a696"/>
+      <stop offset="0.55" stop-color="#1c8fd5"/>
+      <stop offset="1" stop-color="#2f6fed"/>
+    </linearGradient>
+    <radialGradient id="tm-glow" cx="0.25" cy="0.2" r="0.8">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.2"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#tm-bg)"/>
+  <rect width="1024" height="1024" fill="url(#tm-glow)"/>
+  <g transform="scale(2)">
+    <path d="M140.8 352C192 352 185.6 166.4 262.4 166.4C332.8 166.4 313.6 326.4 377.6 326.4" fill="none" stroke="#ffffff" stroke-width="30.72" stroke-linecap="round" stroke-dasharray="12.8 66.56"/>
+    <circle cx="140.8" cy="352" r="38.4" fill="#ffffff"/>
+    <circle cx="377.6" cy="326.4" r="38.4" fill="#ffffff" fill-opacity="0.9"/>
+  </g>
+</svg>
