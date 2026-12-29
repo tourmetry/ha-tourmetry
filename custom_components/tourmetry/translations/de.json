@@ -18,6 +18,24 @@
           "password": "Passwort des nur lesenden InfluxDB-Benutzers.",
           "verify_ssl": "Nur bei einer lokalen HTTPS-Instanz mit selbstsigniertem Zertifikat deaktivieren."
         }
+      },
+      "reconfigure": {
+        "title": "InfluxDB-Verbindung ändern",
+        "description": "Ändere die InfluxDB-Verbindung. Konfigurierte Fahrzeuge bleiben erhalten. Lass das Passwort leer, um das gespeicherte Passwort zu behalten.",
+        "data": {
+          "url": "InfluxDB-URL",
+          "database": "Datenbank",
+          "username": "Benutzername (optional)",
+          "password": "Passwort (optional)",
+          "verify_ssl": "SSL-Zertifikat prüfen"
+        },
+        "data_description": {
+          "url": "Basis-Adresse mit Schema und Port, zum Beispiel a0d7b954-influxdb:8086",
+          "database": "InfluxDB-Datenbank, in die die Home-Assistant-InfluxDB-Integration schreibt.",
+          "username": "Leer lassen, wenn in InfluxDB keine Authentifizierung aktiv ist.",
+          "password": "Leer lassen, um das gespeicherte Passwort zu behalten, oder ein neues Passwort eingeben.",
+          "verify_ssl": "Nur bei einer lokalen HTTPS-Instanz mit selbstsigniertem Zertifikat deaktivieren."
+        }
       }
     },
     "error": {

@@ -45,7 +45,9 @@ Manual installation: copy `custom_components/tourmetry` into your Home Assistant
 ## Configuration
 
 1. Add **TourMetry** under **Settings → Devices & services → Add integration**.
-2. Enter the InfluxDB 1.x URL (for example `http://homeassistant.local:8086`), database, an optional read-only username/password and whether to verify TLS certificates. TourMetry checks the connection and that the database exists.
+2. Enter the InfluxDB 1.x URL, database, an optional read-only username/password and whether to verify TLS certificates. TourMetry checks the connection and that the database exists.
+
+   When TourMetry runs under the Home Assistant Supervisor and the InfluxDB 1.x add-on is installed, the config flow suggests its internal URL, for example `http://a0d7b954-influxdb:8086`. That hostname only resolves inside Home Assistant and avoids using a LAN IP. The credentials still have to be entered manually; add-on options are never read.
 3. Open the TourMetry integration entry and choose **Add vehicle**.
 4. Select the vehicle type, the device tracker and optional sensors for odometer, battery level and fuel level. Usable battery capacity and tank capacity are optional and have no default values.
 5. TourMetry looks up matching measurements by the `entity_id` tag, picks fields containing the expected values and shows the discovered mappings together with the latest samples.
@@ -58,6 +60,10 @@ TourMetry expects the standard schema written by the Home Assistant **InfluxDB**
 - Device tracker: fields `latitude` and `longitude` (measurement is usually the entity ID)
 - Sensors: numeric field `value`, usually in a measurement named after the unit (`km`, `%`, `L`, …) with the `entity_id` tag set to the entity ID without its domain
 - A read-only InfluxDB user is sufficient; TourMetry never writes to InfluxDB
+
+### Changing the connection later
+
+Use **Reconfigure** on the TourMetry integration entry to change the InfluxDB URL or credentials. Configured vehicles are kept. Leave the password field empty to keep the stored password.
 
 ### Upgrading from 0.0.x
 

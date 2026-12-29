@@ -193,3 +193,87 @@ async def test_vehicle_subentry_flow_previews_and_saves(
     assert subentry.data[CONF_ENTITY_BINDINGS][ROLE_TRACKER] == (tracker.as_dict())
     assert subentry.data[CONF_ENTITY_BINDINGS][ROLE_ODOMETER] == (odometer.as_dict())
     assert preview_mock.await_count == 1
+
+
+async def test_reconfigure_keeps_subentries_and_password(
+    hass: HomeAssistant,
+) -> None:
+    entry = await _create_entry(hass)
+
+    tracker = EntityBinding.create(
+        role=ROLE_TRACKER,
+        entity_id=TRACKER_ENTITY,
+        measurement=TRACKER_ENTITY,
+        fields=("latitude", "longitude"),
+    )
+    preview_mock = AsyncMock(
+        return_value=(
+            {ROLE_TRACKER: tracker},
+            {
+                ROLE_TRACKER: RolePreview(
+                    binding=tracker,
+                    points=(
+                        PreviewPoint(
+                            timestamp=datetime(2026, 12, 27, 8, 47, tzinfo=UTC),
+                            values={"latitude": 50.879, "longitude": 9.14078},
+                        ),
+                    ),
+                )
+            },
+        )
+    )
+    with patch(
+        "custom_components.tourmetry.config_flow.async_preview_vehicle",
+        new=preview_mock,
+    ):
+        result = await hass.config_entries.subentries.async_init(
+            (entry.entry_id, SUBENTRY_TYPE_VEHICLE),
+            context={"source": config_entries.SOURCE_USER},
+        )
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], _vehicle_input()
+        )
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {}
+        )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+    with patch(
+        "custom_components.tourmetry.config_flow."
+        "InfluxDB1Client.async_validate_connection",
+        new=AsyncMock(return_value=None),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={
+                "source": config_entries.SOURCE_RECONFIGURE,
+                "entry_id": entry.entry_id,
+            },
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "reconfigure"
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                CONF_URL: "http://a0d7b954-influxdb:8086",
+                CONF_DATABASE: "homeassistant",
+                CONF_USERNAME: "road",
+                CONF_PASSWORD: "",
+                CONF_VERIFY_SSL: True,
+            },
+        )
+
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+
+    updated = hass.config_entries.async_get_entry(entry.entry_id)
+    assert updated.data[CONF_URL] == "http://a0d7b954-influxdb:8086"
+    assert updated.data[CONF_PASSWORD] == "secret"
+    assert updated.state is ConfigEntryState.LOADED
+    assert updated.runtime_data.client.config.url == ("http://a0d7b954-influxdb:8086")
+    subentries = updated.get_subentries_of_type(SUBENTRY_TYPE_VEHICLE)
+    assert len(subentries) == 1
+    assert subentries[0].title == "ZIG-LO 10 E"

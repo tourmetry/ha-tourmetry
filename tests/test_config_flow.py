@@ -39,6 +39,7 @@ from custom_components.tourmetry.influx import (
     InfluxConnectionError,
     InfluxDatabaseError,
 )
+from custom_components.tourmetry.influx_addon import InfluxAddonSuggestion
 from custom_components.tourmetry.models import (
     EntityBinding,
     PreviewPoint,
@@ -315,6 +316,150 @@ def test_influx_flow_aborts_when_entry_exists() -> None:
     result = asyncio.run(flow.async_step_user())
 
     assert result == {"type": "abort", "reason": "single_instance_allowed"}
+
+
+def test_influx_flow_suggests_detected_addon_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    suggestion = InfluxAddonSuggestion(
+        url="http://a0d7b954-influxdb:8086",
+        database="homeassistant",
+        addon_name="InfluxDB",
+    )
+    monkeypatch.setattr(
+        config_flow_module,
+        "async_suggest_influx_addon",
+        lambda hass: suggestion,
+    )
+    flow = _config_flow()
+
+    result = asyncio.run(flow.async_step_user())
+
+    assert result["type"] == "form"
+    assert flow._last_suggested_values == {
+        CONF_URL: "http://a0d7b954-influxdb:8086",
+        CONF_DATABASE: "homeassistant",
+    }
+
+
+def test_reconfigure_suggestions_do_not_echo_password() -> None:
+    flow = _config_flow()
+    flow._reconfigure_entry = FakeEntry()
+
+    result = asyncio.run(flow.async_step_reconfigure())
+
+    assert result["type"] == "form"
+    assert result["step_id"] == "reconfigure"
+    assert flow._last_suggested_values == {
+        CONF_URL: "http://influx.local:8086",
+        CONF_DATABASE: "homeassistant",
+        CONF_USERNAME: "road",
+        CONF_VERIFY_SSL: True,
+    }
+    assert CONF_PASSWORD not in flow._last_suggested_values
+
+
+def test_reconfigure_keeps_password_when_left_blank(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_validate(self: Any) -> None:
+        del self
+
+    monkeypatch.setattr(
+        config_flow_module.InfluxDB1Client,
+        "async_validate_connection",
+        fake_validate,
+    )
+    entry = FakeEntry()
+    flow = _config_flow()
+    flow._reconfigure_entry = entry
+
+    result = asyncio.run(
+        flow.async_step_reconfigure(
+            {
+                CONF_URL: "http://a0d7b954-influxdb:8086",
+                CONF_DATABASE: "homeassistant",
+                CONF_USERNAME: "road",
+                CONF_PASSWORD: "",
+                CONF_VERIFY_SSL: True,
+            }
+        )
+    )
+
+    assert result["type"] == "abort"
+    assert result["reason"] == "reconfigure_successful"
+    assert result["entry"] is entry
+    assert result["data"] == {
+        CONF_URL: "http://a0d7b954-influxdb:8086",
+        CONF_DATABASE: "homeassistant",
+        CONF_USERNAME: "road",
+        CONF_PASSWORD: "secret",
+        CONF_VERIFY_SSL: True,
+    }
+
+
+def test_reconfigure_accepts_new_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_validate(self: Any) -> None:
+        del self
+
+    monkeypatch.setattr(
+        config_flow_module.InfluxDB1Client,
+        "async_validate_connection",
+        fake_validate,
+    )
+    flow = _config_flow()
+    flow._reconfigure_entry = FakeEntry()
+
+    result = asyncio.run(
+        flow.async_step_reconfigure(
+            {
+                CONF_URL: "http://a0d7b954-influxdb:8086",
+                CONF_DATABASE: "homeassistant",
+                CONF_USERNAME: "road",
+                CONF_PASSWORD: "new-secret",
+                CONF_VERIFY_SSL: True,
+            }
+        )
+    )
+
+    assert result["type"] == "abort"
+    assert result["data"][CONF_PASSWORD] == "new-secret"
+
+
+def test_reconfigure_shows_connection_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_validate(self: Any) -> None:
+        del self
+        raise InfluxConnectionError("offline")
+
+    monkeypatch.setattr(
+        config_flow_module.InfluxDB1Client,
+        "async_validate_connection",
+        fake_validate,
+    )
+    flow = _config_flow()
+    flow._reconfigure_entry = FakeEntry()
+
+    result = asyncio.run(
+        flow.async_step_reconfigure(
+            {
+                CONF_URL: "http://a0d7b954-influxdb:8086",
+                CONF_DATABASE: "homeassistant",
+                CONF_USERNAME: "road",
+                CONF_PASSWORD: "new-secret",
+                CONF_VERIFY_SSL: True,
+            }
+        )
+    )
+
+    assert result["type"] == "form"
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert flow._last_suggested_values[CONF_URL] == ("http://a0d7b954-influxdb:8086")
+    assert CONF_PASSWORD not in flow._last_suggested_values
 
 
 def test_config_flow_exposes_vehicle_subentry_type() -> None:

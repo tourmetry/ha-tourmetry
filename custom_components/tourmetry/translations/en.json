@@ -18,6 +18,24 @@
           "password": "Password of the read-only InfluxDB user.",
           "verify_ssl": "Disable only for a local HTTPS instance with a self-signed certificate."
         }
+      },
+      "reconfigure": {
+        "title": "Reconfigure InfluxDB",
+        "description": "Update the InfluxDB connection. Configured vehicles are kept. Leave the password empty to keep the stored password.",
+        "data": {
+          "url": "InfluxDB URL",
+          "database": "Database",
+          "username": "Username (optional)",
+          "password": "Password (optional)",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "url": "Base address including scheme and port, for example a0d7b954-influxdb:8086",
+          "database": "InfluxDB database written by the Home Assistant InfluxDB integration.",
+          "username": "Leave empty if your InfluxDB has authentication disabled.",
+          "password": "Leave empty to keep the stored password, or enter a new password.",
+          "verify_ssl": "Disable only for a local HTTPS instance with a self-signed certificate."
+        }
       }
     },
     "error": {

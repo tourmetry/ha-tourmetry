@@ -49,6 +49,7 @@ from .influx import (
     InfluxDB1Client,
     InfluxError,
 )
+from .influx_addon import async_suggest_influx_addon
 from .models import EntityBinding, InfluxConfig, InvalidInfluxUrl, RolePreview
 from .vehicle_setup import (
     VehicleSetupError,
@@ -138,6 +139,23 @@ def _clean_vehicle_input(user_input: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def _reconfigure_suggestions(
+    entry_data: dict[str, Any], user_input: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Return form suggestions for reconfiguring without echoing the password."""
+    suggestions: dict[str, Any] = {
+        CONF_URL: entry_data.get(CONF_URL, ""),
+        CONF_DATABASE: entry_data.get(CONF_DATABASE, DEFAULT_DATABASE),
+        CONF_USERNAME: entry_data.get(CONF_USERNAME, ""),
+        CONF_VERIFY_SSL: bool(entry_data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL)),
+    }
+    if user_input:
+        for key, value in user_input.items():
+            if key != CONF_PASSWORD and value not in (None, ""):
+                suggestions[key] = value
+    return suggestions
+
+
 def _collect_unit_hints(
     hass: Any, requested_entities: dict[str, Any]
 ) -> dict[str, str | None]:
@@ -194,6 +212,26 @@ class TourmetryConfigFlow(ConfigFlow, domain=DOMAIN):
         del config_entry
         return {SUBENTRY_TYPE_VEHICLE: VehicleSubentryFlow}
 
+    async def _async_validate_influx_config(
+        self, config: InfluxConfig
+    ) -> dict[str, str]:
+        """Validate an InfluxDB configuration and return form errors."""
+        client = InfluxDB1Client(
+            config,
+            async_get_clientsession(self.hass, verify_ssl=config.verify_ssl),
+        )
+        try:
+            await client.async_validate_connection()
+        except InfluxAuthError:
+            return {"base": "invalid_auth"}
+        except InfluxDatabaseError:
+            return {CONF_DATABASE: "database_not_found"}
+        except InfluxConnectionError:
+            return {"base": "cannot_connect"}
+        except InfluxError:
+            return {"base": "unknown"}
+        return {}
+
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -209,21 +247,8 @@ class TourmetryConfigFlow(ConfigFlow, domain=DOMAIN):
             except InvalidInfluxUrl:
                 errors[CONF_URL] = "invalid_url"
             else:
-                client = InfluxDB1Client(
-                    config,
-                    async_get_clientsession(self.hass, verify_ssl=config.verify_ssl),
-                )
-                try:
-                    await client.async_validate_connection()
-                except InfluxAuthError:
-                    errors["base"] = "invalid_auth"
-                except InfluxDatabaseError:
-                    errors[CONF_DATABASE] = "database_not_found"
-                except InfluxConnectionError:
-                    errors["base"] = "cannot_connect"
-                except InfluxError:
-                    errors["base"] = "unknown"
-                else:
+                errors = await self._async_validate_influx_config(config)
+                if not errors:
                     return self.async_create_entry(
                         title=BRAND_NAME,
                         data=config.as_dict(),
@@ -232,9 +257,49 @@ class TourmetryConfigFlow(ConfigFlow, domain=DOMAIN):
         schema = _influx_schema()
         if user_input is not None:
             schema = self.add_suggested_values_to_schema(schema, user_input)
+        elif suggestion := async_suggest_influx_addon(self.hass):
+            schema = self.add_suggested_values_to_schema(
+                schema,
+                {
+                    CONF_URL: suggestion.url,
+                    CONF_DATABASE: suggestion.database,
+                },
+            )
 
         return self.async_show_form(
             step_id="user",
+            data_schema=schema,
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change the InfluxDB connection while keeping configured vehicles."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            input_data = dict(user_input)
+            if not input_data.get(CONF_PASSWORD):
+                input_data[CONF_PASSWORD] = str(entry.data.get(CONF_PASSWORD) or "")
+            try:
+                config = InfluxConfig.from_mapping(input_data)
+            except InvalidInfluxUrl:
+                errors[CONF_URL] = "invalid_url"
+            else:
+                errors = await self._async_validate_influx_config(config)
+                if not errors:
+                    return self.async_update_reload_and_abort(
+                        entry, data=config.as_dict()
+                    )
+
+        schema = _influx_schema()
+        schema = self.add_suggested_values_to_schema(
+            schema, _reconfigure_suggestions(entry.data, user_input)
+        )
+        return self.async_show_form(
+            step_id="reconfigure",
             data_schema=schema,
             errors=errors,
         )

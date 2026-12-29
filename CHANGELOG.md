@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-29
+
+### Added
+
+- Auto-suggest the internal InfluxDB add-on URL (`http://<addon-hostname>:8086`) in the InfluxDB config flow when running under the Home Assistant Supervisor with the InfluxDB 1.x add-on installed
+- Reconfigure flow for the InfluxDB connection; configured vehicles are preserved and an empty password keeps the stored password
+
 ## [0.1.1] - 2026-12-29
 
 ### Fixed

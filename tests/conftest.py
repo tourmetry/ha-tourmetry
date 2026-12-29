@@ -80,6 +80,8 @@ class ConfigFlow:
         self._entries: list[Any] = []
         self.hass: Any = None
         self.context: dict[str, Any] = {}
+        self._reconfigure_entry: Any = None
+        self._last_suggested_values: Any = None
 
     def _async_current_entries(self) -> list[Any]:
         return self._entries
@@ -107,8 +109,22 @@ class ConfigFlow:
         }
 
     def add_suggested_values_to_schema(self, schema: Any, values: Any) -> Any:
-        del values
+        self._last_suggested_values = values
         return schema
+
+    def _get_reconfigure_entry(self) -> Any:
+        return self._reconfigure_entry
+
+    def async_update_reload_and_abort(
+        self, entry: Any, *, data: Any = None, **kwargs: Any
+    ) -> dict[str, Any]:
+        del kwargs
+        return {
+            "type": "abort",
+            "reason": "reconfigure_successful",
+            "entry": entry,
+            "data": data,
+        }
 
 
 class ConfigSubentryFlow:
