@@ -44,7 +44,7 @@ def test_manifest_metadata() -> None:
         "https://github.com/tourmetry/ha-tourmetry/issues"
     )
     assert set(manifest["dependencies"]) == {"http", "frontend"}
-    assert manifest["after_dependencies"] == ["panel_custom"]
+    assert manifest["after_dependencies"] == ["panel_custom", "hassio"]
     assert manifest["categories"] == [
         "vehicles_transport.cars_evs",
         "diy_makers.web_data_connectors",

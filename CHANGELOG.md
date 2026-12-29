@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-29
+
+### Fixed
+
+- Declared the optional `hassio` after-dependency so hassfest accepts the Supervisor add-on detection import
+
 ## [0.1.2] - 2026-12-29
 
 ### Added
