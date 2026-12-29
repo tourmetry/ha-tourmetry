@@ -31,7 +31,7 @@ from .const import (
 )
 from .influx import InfluxDB1Client
 from .models import InfluxConfig, InvalidInfluxUrl
-from .views import TourmetryVehiclesView
+from .views import TourmetryVehiclePreviewView, TourmetryVehiclesView
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -80,6 +80,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     if not runtime.get(DATA_VIEW_REGISTERED):
         hass.http.register_view(TourmetryVehiclesView())
+        hass.http.register_view(TourmetryVehiclePreviewView())
         runtime[DATA_VIEW_REGISTERED] = True
 
     if not runtime.get(DATA_PANEL_REGISTERED):

@@ -24,23 +24,68 @@
         locale: { language: "de" },
         user: { name: "René" },
         config: { version: "2026.12.4" },
-        callApi: async () => ({
-          vehicles: [
-            {
-              id: "preview",
-              name: "ZIG-LO 10 E",
-              vehicle_type: "ev",
-              usable_battery_kwh: 90,
-              roles: {
-                tracker: { entity_id: "device_tracker.car" },
-                odometer: { entity_id: "sensor.car_odometer" },
-                battery_level: { entity_id: "sensor.car_soc" },
+        callApi: async (_method, path) => {
+          if (typeof path === "string" && path.endsWith("/preview")) {
+            return {
+              vehicle: {
+                id: "preview",
+                name: "ZIG-LO 10 E",
+                vehicle_type: "ev",
               },
-            },
-          ],
-        }),
+              roles: [
+                {
+                  role: "tracker",
+                  measurement: "device_tracker.grundstuck_zig_lo_10_e",
+                  samples: [
+                    {
+                      timestamp: "2026-12-27T08:47:43+00:00",
+                      values: { latitude: 50.879, longitude: 9.14078 },
+                    },
+                  ],
+                },
+                {
+                  role: "odometer",
+                  measurement: "km",
+                  unit: "km",
+                  samples: [
+                    {
+                      timestamp: "2026-12-27T08:47:43+00:00",
+                      values: { value: 16855 },
+                    },
+                  ],
+                },
+                {
+                  role: "battery_level",
+                  measurement: "%",
+                  unit: "%",
+                  samples: [
+                    {
+                      timestamp: "2026-12-27T08:46:13+00:00",
+                      values: { value: 63 },
+                    },
+                  ],
+                },
+              ],
+            };
+          }
+          return {
+            vehicles: [
+              {
+                id: "preview",
+                name: "ZIG-LO 10 E",
+                vehicle_type: "ev",
+                usable_battery_kwh: 90,
+                roles: {
+                  tracker: { entity_id: "device_tracker.car" },
+                  odometer: { entity_id: "sensor.car_odometer" },
+                  battery_level: { entity_id: "sensor.car_soc" },
+                },
+              },
+            ],
+          };
+        },
       };
-      panel.panel = { config: { version: "0.1.3" } };
+      panel.panel = { config: { version: "0.1.4" } };
     </script>
   </body>
 </html>

@@ -28,7 +28,8 @@ class HomeAssistantView:
 
     requires_auth = True
 
-    def json(self, data: Any) -> Any:
+    def json(self, data: Any, status_code: int = 200, headers: Any = None) -> Any:
+        del status_code, headers
         return data
 
 
@@ -67,6 +68,19 @@ class ConfigEntry:
 
 class ConfigEntryError(Exception):
     """Stand-in for homeassistant.exceptions.ConfigEntryError."""
+
+
+SOURCE_USER = "user"
+
+
+class FlowType:
+    """Minimal FlowType enum placeholder."""
+
+    CONFIG_SUBENTRIES_FLOW = "config_subentries_flow"
+
+
+class SubentryFlowContext(dict):
+    """Minimal SubentryFlowContext placeholder."""
 
 
 class ConfigFlow:
@@ -118,10 +132,9 @@ class ConfigFlow:
     def async_update_reload_and_abort(
         self, entry: Any, *, data: Any = None, **kwargs: Any
     ) -> dict[str, Any]:
-        del kwargs
         return {
             "type": "abort",
-            "reason": "reconfigure_successful",
+            "reason": kwargs.get("reason", "reconfigure_successful"),
             "entry": entry,
             "data": data,
         }
@@ -271,6 +284,9 @@ def _install_home_assistant_stubs() -> None:
     config_entries.ConfigFlowResult = ConfigFlowResult
     config_entries.ConfigSubentryFlow = ConfigSubentryFlow
     config_entries.SubentryFlowResult = SubentryFlowResult
+    config_entries.SOURCE_USER = SOURCE_USER
+    config_entries.FlowType = FlowType
+    config_entries.SubentryFlowContext = SubentryFlowContext
 
     exceptions.ConfigEntryError = ConfigEntryError
 

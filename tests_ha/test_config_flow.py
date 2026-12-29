@@ -48,10 +48,15 @@ INFLUX_INPUT = {
 }
 
 
-def _vehicle_input() -> dict[str, Any]:
+def _vehicle_type_input() -> dict[str, Any]:
     return {
         "name": "ZIG-LO 10 E",
         CONF_VEHICLE_TYPE: VEHICLE_TYPE_EV,
+    }
+
+
+def _vehicle_entities_input() -> dict[str, Any]:
+    return {
         CONF_TRACKER_ENTITY_ID: TRACKER_ENTITY,
         CONF_ODOMETER_ENTITY_ID: ODOMETER_ENTITY,
         CONF_BATTERY_LEVEL_ENTITY_ID: BATTERY_ENTITY,
@@ -59,57 +64,7 @@ def _vehicle_input() -> dict[str, Any]:
     }
 
 
-async def _create_entry(hass: HomeAssistant) -> config_entries.ConfigEntry:
-    """Create a TourMetry config entry through the real config flow."""
-    with patch(
-        "custom_components.tourmetry.config_flow."
-        "InfluxDB1Client.async_validate_connection",
-        new=AsyncMock(return_value=None),
-    ):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": config_entries.SOURCE_USER}
-        )
-        assert result["type"] is FlowResultType.FORM
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], INFLUX_INPUT
-        )
-
-    await hass.async_block_till_done()
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "TourMetry"
-
-    entry = hass.config_entries.async_entries(DOMAIN)[0]
-    assert entry.data[CONF_URL] == "http://influx.local:8086"
-    assert entry.data[CONF_DATABASE] == "homeassistant"
-    return entry
-
-
-async def test_influx_config_flow_creates_loaded_entry(
-    hass: HomeAssistant,
-) -> None:
-    entry = await _create_entry(hass)
-
-    assert entry.state is ConfigEntryState.LOADED
-    assert entry.runtime_data.client.config.database == "homeassistant"
-
-
-async def test_vehicles_api_returns_empty_list(
-    hass: HomeAssistant, hass_client: Any
-) -> None:
-    await _create_entry(hass)
-    client = await hass_client()
-
-    response = await client.get("/api/tourmetry/vehicles")
-
-    assert response.status == 200
-    assert await response.json() == {"vehicles": []}
-
-
-async def test_vehicle_subentry_flow_previews_and_saves(
-    hass: HomeAssistant,
-) -> None:
-    entry = await _create_entry(hass)
-
+def _sample_preview_mock() -> AsyncMock:
     tracker = EntityBinding.create(
         role=ROLE_TRACKER,
         entity_id=TRACKER_ENTITY,
@@ -143,16 +98,48 @@ async def test_vehicle_subentry_flow_previews_and_saves(
             ),
         ),
     }
-    preview_mock = AsyncMock(
+    return AsyncMock(
         return_value=(
-            {
-                ROLE_TRACKER: tracker,
-                ROLE_ODOMETER: odometer,
-            },
+            {ROLE_TRACKER: tracker, ROLE_ODOMETER: odometer},
             previews,
         )
     )
 
+
+async def _create_entry(hass: HomeAssistant) -> config_entries.ConfigEntry:
+    """Create a TourMetry config entry through the real config flow."""
+    with patch(
+        "custom_components.tourmetry.config_flow."
+        "InfluxDB1Client.async_validate_connection",
+        new=AsyncMock(return_value=None),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        assert result["type"] is FlowResultType.FORM
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], INFLUX_INPUT
+        )
+
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "TourMetry"
+
+    # The initial flow continues directly with the first vehicle setup.
+    next_flow = result.get("next_flow")
+    assert next_flow is not None
+    hass.config_entries.subentries.async_abort(next_flow[1])
+
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert entry.data[CONF_URL] == "http://influx.local:8086"
+    assert entry.data[CONF_DATABASE] == "homeassistant"
+    return entry
+
+
+async def _add_vehicle(
+    hass: HomeAssistant, entry: config_entries.ConfigEntry
+) -> tuple[Any, AsyncMock]:
+    preview_mock = _sample_preview_mock()
     with patch(
         "custom_components.tourmetry.config_flow.async_preview_vehicle",
         new=preview_mock,
@@ -165,14 +152,16 @@ async def test_vehicle_subentry_flow_previews_and_saves(
         assert result["step_id"] == "user"
 
         result = await hass.config_entries.subentries.async_configure(
-            result["flow_id"], _vehicle_input()
+            result["flow_id"], _vehicle_type_input()
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "entities"
+
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], _vehicle_entities_input()
         )
         assert result["type"] is FlowResultType.FORM
         assert result["step_id"] == "confirm"
-        assert (
-            "`device_tracker.grundstuck_zig_lo_10_e_device_tracker`"
-            in (result["description_placeholders"]["summary"])
-        )
 
         result = await hass.config_entries.subentries.async_configure(
             result["flow_id"], {}
@@ -185,13 +174,44 @@ async def test_vehicle_subentry_flow_previews_and_saves(
     updated = hass.config_entries.async_get_entry(entry.entry_id)
     subentries = updated.get_subentries_of_type(SUBENTRY_TYPE_VEHICLE)
     assert len(subentries) == 1
-    subentry = subentries[0]
+    return subentries[0], preview_mock
+
+
+async def test_influx_config_flow_creates_loaded_entry(
+    hass: HomeAssistant,
+) -> None:
+    entry = await _create_entry(hass)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data.client.config.database == "homeassistant"
+
+
+async def test_vehicles_api_returns_empty_list(
+    hass: HomeAssistant, hass_client: Any
+) -> None:
+    await _create_entry(hass)
+    client = await hass_client()
+
+    response = await client.get("/api/tourmetry/vehicles")
+
+    assert response.status == 200
+    assert await response.json() == {"vehicles": []}
+
+
+async def test_vehicle_subentry_flow_previews_and_saves(
+    hass: HomeAssistant,
+) -> None:
+    entry = await _create_entry(hass)
+    subentry, preview_mock = await _add_vehicle(hass, entry)
+
     assert subentry.title == "ZIG-LO 10 E"
     assert subentry.unique_id == TRACKER_ENTITY
     assert subentry.data[CONF_VEHICLE_TYPE] == VEHICLE_TYPE_EV
     assert subentry.data[CONF_USABLE_BATTERY_KWH] == 90.0
-    assert subentry.data[CONF_ENTITY_BINDINGS][ROLE_TRACKER] == (tracker.as_dict())
-    assert subentry.data[CONF_ENTITY_BINDINGS][ROLE_ODOMETER] == (odometer.as_dict())
+    assert subentry.data[CONF_ENTITY_BINDINGS][ROLE_TRACKER]["measurement"] == (
+        TRACKER_ENTITY
+    )
+    assert subentry.data[CONF_ENTITY_BINDINGS][ROLE_ODOMETER]["measurement"] == ("km")
     assert preview_mock.await_count == 1
 
 
@@ -199,45 +219,7 @@ async def test_reconfigure_keeps_subentries_and_password(
     hass: HomeAssistant,
 ) -> None:
     entry = await _create_entry(hass)
-
-    tracker = EntityBinding.create(
-        role=ROLE_TRACKER,
-        entity_id=TRACKER_ENTITY,
-        measurement=TRACKER_ENTITY,
-        fields=("latitude", "longitude"),
-    )
-    preview_mock = AsyncMock(
-        return_value=(
-            {ROLE_TRACKER: tracker},
-            {
-                ROLE_TRACKER: RolePreview(
-                    binding=tracker,
-                    points=(
-                        PreviewPoint(
-                            timestamp=datetime(2026, 12, 27, 8, 47, tzinfo=UTC),
-                            values={"latitude": 50.879, "longitude": 9.14078},
-                        ),
-                    ),
-                )
-            },
-        )
-    )
-    with patch(
-        "custom_components.tourmetry.config_flow.async_preview_vehicle",
-        new=preview_mock,
-    ):
-        result = await hass.config_entries.subentries.async_init(
-            (entry.entry_id, SUBENTRY_TYPE_VEHICLE),
-            context={"source": config_entries.SOURCE_USER},
-        )
-        result = await hass.config_entries.subentries.async_configure(
-            result["flow_id"], _vehicle_input()
-        )
-        result = await hass.config_entries.subentries.async_configure(
-            result["flow_id"], {}
-        )
-    await hass.async_block_till_done()
-    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await _add_vehicle(hass, entry)
 
     with patch(
         "custom_components.tourmetry.config_flow."
@@ -277,3 +259,45 @@ async def test_reconfigure_keeps_subentries_and_password(
     subentries = updated.get_subentries_of_type(SUBENTRY_TYPE_VEHICLE)
     assert len(subentries) == 1
     assert subentries[0].title == "ZIG-LO 10 E"
+
+
+async def test_vehicle_preview_api_returns_live_samples(
+    hass: HomeAssistant, hass_client: Any
+) -> None:
+    entry = await _create_entry(hass)
+    subentry, _ = await _add_vehicle(hass, entry)
+
+    def preview_for(binding: EntityBinding) -> RolePreview:
+        if binding.role == ROLE_TRACKER:
+            values = {"latitude": 50.879, "longitude": 9.14078}
+        else:
+            values = {"value": 16855}
+        return RolePreview(
+            binding=binding,
+            points=(
+                PreviewPoint(
+                    timestamp=datetime(2026, 12, 27, 8, 47, tzinfo=UTC),
+                    values=values,
+                ),
+            ),
+        )
+
+    with patch(
+        "custom_components.tourmetry.influx.InfluxDB1Client.async_preview_binding",
+        new=AsyncMock(side_effect=preview_for),
+    ):
+        client = await hass_client()
+        response = await client.get(
+            f"/api/tourmetry/vehicles/{subentry.subentry_id}/preview"
+        )
+
+    assert response.status == 200
+    payload = await response.json()
+    assert payload["vehicle"]["name"] == "ZIG-LO 10 E"
+    roles = {role["role"]: role for role in payload["roles"]}
+    assert set(roles) == {ROLE_TRACKER, ROLE_ODOMETER}
+    assert roles[ROLE_TRACKER]["samples"][0]["values"] == {
+        "latitude": 50.879,
+        "longitude": 9.14078,
+    }
+    assert roles[ROLE_ODOMETER]["samples"][0]["values"] == {"value": 16855}

@@ -44,6 +44,31 @@ interface VehiclesResponse {
   vehicles?: VehicleSummary[];
 }
 
+interface PreviewSample {
+  timestamp: string;
+  values: Record<string, number | string | null>;
+}
+
+interface PreviewRole {
+  role: string;
+  entity_id?: string;
+  measurement?: string;
+  fields?: string[];
+  unit?: string | null;
+  samples?: PreviewSample[];
+  error?: string | null;
+}
+
+interface VehiclePreviewResponse {
+  vehicle?: {
+    id?: string;
+    name?: string;
+    vehicle_type?: string;
+  };
+  roles?: PreviewRole[];
+  error?: string;
+}
+
 type Language = "de" | "en";
 
 interface Milestone {
@@ -58,6 +83,7 @@ interface Copy {
   heroTitle: string;
   heroLead: string;
   statusPill: string;
+  statusPillError: string;
   builtTitle: string;
   builtItems: string[];
   nextTitle: string;
@@ -66,6 +92,13 @@ interface Copy {
   vehiclesEmpty: string;
   mappedEntities: (count: number) => string;
   vehicleTypes: Record<string, string>;
+  previewTitle: string;
+  previewHint: string;
+  previewLoading: string;
+  previewError: string;
+  previewRefresh: string;
+  previewNoData: string;
+  previewRoleLabels: Record<string, string>;
   systemTitle: string;
   labels: {
     version: string;
@@ -80,7 +113,7 @@ interface Copy {
 }
 
 const REPOSITORY_URL = "https://github.com/tourmetry/ha-tourmetry";
-const DEFAULT_VERSION = "0.1.3";
+const DEFAULT_VERSION = "0.1.4";
 
 const COPY: Record<Language, Copy> = {
   de: {
@@ -90,6 +123,7 @@ const COPY: Record<Language, Copy> = {
     heroLead:
       "TourMetry macht aus deinem Fahrtenverlauf in InfluxDB ein verständliches Fahrtenbuch: Strecke, Dauer, Distanz und Verbrauch – direkt in Home Assistant.",
     statusPill: "Datenanbindung aktiv",
+    statusPillError: "Datenvorschau nicht verfügbar",
     builtTitle: "Was schon steht",
     builtItems: [
       "Integration und Sidebar-Panel in Home Assistant",
@@ -125,6 +159,20 @@ const COPY: Record<Language, Copy> = {
       ice: "Verbrenner",
       phev: "Plug-in-Hybrid",
     },
+    previewTitle: "Datenvorschau",
+    previewHint:
+      "Live aus InfluxDB – die neuesten Messpunkte der zugeordneten Entitäten.",
+    previewLoading: "Datenvorschau wird geladen …",
+    previewError:
+      "Datenvorschau konnte nicht geladen werden. Prüfe die InfluxDB-Verbindung.",
+    previewRefresh: "Aktualisieren",
+    previewNoData: "Noch keine Messpunkte in den letzten 30 Tagen.",
+    previewRoleLabels: {
+      tracker: "Standort",
+      odometer: "Kilometerstand",
+      battery_level: "Akkustand",
+      fuel_level: "Tankfüllung",
+    },
     systemTitle: "System",
     labels: {
       version: "TourMetry",
@@ -144,6 +192,7 @@ const COPY: Record<Language, Copy> = {
     heroLead:
       "TourMetry turns your vehicle history in InfluxDB into a readable trip log: route, duration, distance and consumption — right inside Home Assistant.",
     statusPill: "Data connection active",
+    statusPillError: "Data preview unavailable",
     builtTitle: "Already in place",
     builtItems: [
       "Integration and sidebar panel in Home Assistant",
@@ -178,6 +227,20 @@ const COPY: Record<Language, Copy> = {
       ev: "Electric vehicle",
       ice: "Combustion vehicle",
       phev: "Plug-in hybrid",
+    },
+    previewTitle: "Data preview",
+    previewHint:
+      "Live from InfluxDB – the latest samples of the mapped entities.",
+    previewLoading: "Loading data preview …",
+    previewError:
+      "Could not load the data preview. Check the InfluxDB connection.",
+    previewRefresh: "Refresh",
+    previewNoData: "No samples in the last 30 days yet.",
+    previewRoleLabels: {
+      tracker: "Location",
+      odometer: "Odometer",
+      battery_level: "Battery level",
+      fuel_level: "Fuel level",
     },
     systemTitle: "System",
     labels: {
@@ -254,12 +317,20 @@ export class TourmetryPanel extends LitElement {
     narrow: { type: Boolean },
     panel: { attribute: false },
     vehicles: { state: true },
+    _preview: { state: true },
+    _previewLoading: { state: true },
+    _previewError: { state: true },
+    _selectedVehicleId: { state: true },
   };
 
   declare hass?: TourmetryHass;
   declare narrow?: boolean;
   declare panel?: TourmetryPanelInfo;
   declare vehicles?: VehicleSummary[];
+  declare _preview?: VehiclePreviewResponse;
+  declare _previewLoading?: boolean;
+  declare _previewError?: boolean;
+  declare _selectedVehicleId?: string;
 
   private _vehiclesRequested = false;
 
@@ -442,6 +513,16 @@ export class TourmetryPanel extends LitElement {
       border-radius: 50%;
       background: var(--tm-teal);
       box-shadow: 0 0 0 4px rgba(15, 159, 143, 0.14);
+    }
+
+    .status-pill.error {
+      background: rgba(179, 38, 30, 0.1);
+      border-color: rgba(179, 38, 30, 0.25);
+    }
+
+    .status-pill.error .status-dot {
+      background: var(--error-color, #b3261e);
+      box-shadow: 0 0 0 4px rgba(179, 38, 30, 0.14);
     }
 
     .chip {
@@ -642,6 +723,150 @@ export class TourmetryPanel extends LitElement {
       margin-top: 18px;
     }
 
+    .vehicle-item.selected {
+      border-color: var(--tm-teal);
+      box-shadow: 0 0 0 1px var(--tm-teal);
+    }
+
+    .vehicle-preview-button,
+    .ghost-button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 32px;
+      padding: 4px 12px;
+      border: 1px solid var(--tm-border);
+      border-radius: 999px;
+      background: transparent;
+      color: var(--tm-teal);
+      font: inherit;
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .vehicle-preview-button {
+      margin-top: 12px;
+    }
+
+    .vehicle-preview-button:hover,
+    .ghost-button:hover {
+      background: var(--tm-teal-soft);
+    }
+
+    .preview-panel {
+      margin-top: 20px;
+      padding-top: 18px;
+      border-top: 1px solid var(--tm-border);
+    }
+
+    .preview-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px 16px;
+    }
+
+    .preview-head h3 {
+      margin: 0;
+      font-size: 0.96rem;
+      font-weight: 750;
+    }
+
+    .preview-head p {
+      margin: 4px 0 0;
+      color: var(--tm-muted);
+      font-size: 0.84rem;
+    }
+
+    .preview-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin-top: 14px;
+    }
+
+    .preview-role {
+      padding: 13px 15px;
+      border: 1px solid var(--tm-border);
+      border-radius: 14px;
+      background: color-mix(
+        in srgb,
+        var(--primary-background-color, #f3f6f8) 55%,
+        transparent
+      );
+    }
+
+    .preview-role-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 4px 10px;
+    }
+
+    .preview-role-name {
+      font-size: 0.88rem;
+      font-weight: 750;
+    }
+
+    .preview-measurement {
+      color: var(--tm-muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.74rem;
+      overflow-wrap: anywhere;
+    }
+
+    .sample-list {
+      display: grid;
+      gap: 6px;
+      margin: 10px 0 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .sample-list li {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 4px 10px;
+      font-size: 0.8rem;
+    }
+
+    .sample-time {
+      color: var(--tm-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .sample-value {
+      font-weight: 650;
+      font-variant-numeric: tabular-nums;
+      overflow-wrap: anywhere;
+    }
+
+    .preview-status,
+    .preview-role-empty,
+    .preview-role-error {
+      margin: 8px 0 0;
+      color: var(--tm-muted);
+      font-size: 0.84rem;
+    }
+
+    .preview-panel > .preview-status {
+      margin: 0;
+    }
+
+    .preview-panel > .ghost-button {
+      margin-top: 10px;
+    }
+
+    .preview-error,
+    .preview-role-error {
+      color: var(--error-color, #b3261e);
+    }
+
     .system-grid {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -782,6 +1007,168 @@ export class TourmetryPanel extends LitElement {
     } catch {
       this.vehicles = [];
     }
+
+    if (this.vehicles.length > 0) {
+      await this._loadPreview(this.vehicles[0].id);
+    }
+  }
+
+  private async _loadPreview(vehicleId: string): Promise<void> {
+    this._selectedVehicleId = vehicleId;
+    this._previewLoading = true;
+    this._previewError = false;
+
+    const callApi = this.hass?.callApi;
+    if (typeof callApi !== "function") {
+      this._preview = undefined;
+      this._previewLoading = false;
+      return;
+    }
+
+    try {
+      const response = (await callApi.call(
+        this.hass,
+        "GET",
+        `tourmetry/vehicles/${encodeURIComponent(vehicleId)}/preview`,
+      )) as VehiclePreviewResponse;
+      this._preview = response;
+      this._previewError = Boolean(response?.error);
+    } catch {
+      this._preview = undefined;
+      this._previewError = true;
+    } finally {
+      this._previewLoading = false;
+    }
+  }
+
+  private _formatTimestamp(timestamp: string): string {
+    const date = new Date(timestamp);
+    if (Number.isNaN(date.getTime())) {
+      return timestamp;
+    }
+    const locale = this.language === "de" ? "de-DE" : "en-GB";
+    return date.toLocaleString(locale, {
+      day: "2-digit",
+      month: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
+  private _formatSample(role: PreviewRole, sample: PreviewSample): string {
+    if (role.role === "tracker") {
+      const latitude = sample.values.latitude;
+      const longitude = sample.values.longitude;
+      if (typeof latitude === "number" && typeof longitude === "number") {
+        return `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
+      }
+      return this.copy.notAvailable;
+    }
+
+    const value = sample.values.value;
+    if (typeof value !== "number") {
+      return value === null || value === undefined
+        ? this.copy.notAvailable
+        : String(value);
+    }
+    const locale = this.language === "de" ? "de-DE" : "en-GB";
+    const formatted = new Intl.NumberFormat(locale, {
+      maximumFractionDigits: 2,
+    }).format(value);
+    return role.unit ? `${formatted} ${role.unit}` : formatted;
+  }
+
+  private _renderPreview() {
+    const copy = this.copy;
+
+    if (this._previewLoading) {
+      return html`
+        <div class="preview-panel">
+          <p class="preview-status">${copy.previewLoading}</p>
+        </div>
+      `;
+    }
+
+    if (this._previewError) {
+      return html`
+        <div class="preview-panel">
+          <p class="preview-status preview-error">${copy.previewError}</p>
+          ${this._selectedVehicleId
+            ? html`
+                <button
+                  class="ghost-button"
+                  type="button"
+                  @click=${() =>
+                    void this._loadPreview(this._selectedVehicleId ?? "")}
+                >
+                  ${copy.previewRefresh}
+                </button>
+              `
+            : nothing}
+        </div>
+      `;
+    }
+
+    const roles = this._preview?.roles ?? [];
+    if (!this._preview || roles.length === 0) {
+      return nothing;
+    }
+
+    return html`
+      <div class="preview-panel">
+        <div class="preview-head">
+          <div>
+            <h3>${copy.previewTitle}</h3>
+            <p>${copy.previewHint}</p>
+          </div>
+          <button
+            class="ghost-button"
+            type="button"
+            @click=${() =>
+              this._selectedVehicleId &&
+              void this._loadPreview(this._selectedVehicleId)}
+          >
+            ${copy.previewRefresh}
+          </button>
+        </div>
+        <div class="preview-grid">
+          ${roles.map((role) => {
+            const label = copy.previewRoleLabels[role.role] ?? role.role;
+            const samples = role.samples ?? [];
+            return html`
+              <div class="preview-role">
+                <div class="preview-role-head">
+                  <span class="preview-role-name">${label}</span>
+                  <span class="preview-measurement"
+                    >${role.measurement ?? ""}</span
+                  >
+                </div>
+                ${role.error
+                  ? html`<p class="preview-role-error">${role.error}</p>`
+                  : samples.length === 0
+                    ? html`<p class="preview-role-empty">${copy.previewNoData}</p>`
+                    : html`
+                        <ul class="sample-list">
+                          ${samples.map(
+                            (sample) => html`
+                              <li>
+                                <span class="sample-time"
+                                  >${this._formatTimestamp(sample.timestamp)}</span
+                                >
+                                <span class="sample-value"
+                                  >${this._formatSample(role, sample)}</span
+                                >
+                              </li>
+                            `,
+                          )}
+                        </ul>
+                      `}
+              </div>
+            `;
+          })}
+        </div>
+      </div>
+    `;
   }
 
   private _renderVehicles() {
@@ -814,8 +1201,10 @@ export class TourmetryPanel extends LitElement {
           }
           const roleCount = Object.keys(vehicle.roles ?? {}).length;
 
+          const selected = this._selectedVehicleId === vehicle.id;
+
           return html`
-            <div class="vehicle-item">
+            <div class="vehicle-item ${selected ? "selected" : ""}">
               <div class="vehicle-head">
                 <span class="vehicle-name">${vehicle.name}</span>
                 ${typeLabel
@@ -827,10 +1216,19 @@ export class TourmetryPanel extends LitElement {
                   ? ` · ${capacities.join(" · ")}`
                   : ""}
               </p>
+              <button
+                class="vehicle-preview-button"
+                type="button"
+                aria-pressed=${selected ? "true" : "false"}
+                @click=${() => void this._loadPreview(vehicle.id)}
+              >
+                ${copy.previewTitle}
+              </button>
             </div>
           `;
         })}
       </div>
+      ${this._renderPreview()}
     `;
   }
 
@@ -877,9 +1275,9 @@ export class TourmetryPanel extends LitElement {
             <h1>${copy.heroTitle}</h1>
             <p class="lead">${copy.heroLead}</p>
             <div class="pill-row">
-              <span class="status-pill">
+              <span class="status-pill ${this._previewError ? "error" : ""}">
                 <span class="status-dot" aria-hidden="true"></span>
-                ${copy.statusPill}
+                ${this._previewError ? copy.statusPillError : copy.statusPill}
               </span>
               <span class="chip">Home Assistant</span>
               <span class="chip">M1 · ${version}</span>

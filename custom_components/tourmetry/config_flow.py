@@ -7,10 +7,13 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.config_entries import (
+    SOURCE_USER,
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
     ConfigSubentryFlow,
+    FlowType,
+    SubentryFlowContext,
     SubentryFlowResult,
 )
 from homeassistant.core import callback
@@ -40,6 +43,8 @@ from .const import (
     ROLE_TRACKER,
     SUBENTRY_TYPE_VEHICLE,
     VEHICLE_TYPE_EV,
+    VEHICLE_TYPE_ICE,
+    VEHICLE_TYPE_PHEV,
     VEHICLE_TYPES,
 )
 from .influx import (
@@ -56,6 +61,37 @@ from .vehicle_setup import (
     async_preview_vehicle,
     format_preview_summary,
 )
+
+_ALLOWED_ROLE_KEYS: dict[str, frozenset[str]] = {
+    VEHICLE_TYPE_EV: frozenset(
+        {
+            CONF_TRACKER_ENTITY_ID,
+            CONF_ODOMETER_ENTITY_ID,
+            CONF_BATTERY_LEVEL_ENTITY_ID,
+        }
+    ),
+    VEHICLE_TYPE_ICE: frozenset(
+        {
+            CONF_TRACKER_ENTITY_ID,
+            CONF_ODOMETER_ENTITY_ID,
+            CONF_FUEL_LEVEL_ENTITY_ID,
+        }
+    ),
+    VEHICLE_TYPE_PHEV: frozenset(
+        {
+            CONF_TRACKER_ENTITY_ID,
+            CONF_ODOMETER_ENTITY_ID,
+            CONF_BATTERY_LEVEL_ENTITY_ID,
+            CONF_FUEL_LEVEL_ENTITY_ID,
+        }
+    ),
+}
+
+_ALLOWED_CAPACITY_KEYS: dict[str, frozenset[str]] = {
+    VEHICLE_TYPE_EV: frozenset({CONF_USABLE_BATTERY_KWH}),
+    VEHICLE_TYPE_ICE: frozenset({CONF_TANK_CAPACITY_L}),
+    VEHICLE_TYPE_PHEV: frozenset({CONF_USABLE_BATTERY_KWH, CONF_TANK_CAPACITY_L}),
+}
 
 
 def _influx_schema() -> vol.Schema:
@@ -92,11 +128,12 @@ def _capacity_selector(minimum: float, maximum: float) -> vol.All:
     )
 
 
-def _vehicle_schema() -> vol.Schema:
-    """Return the schema for adding or editing a vehicle."""
-    sensor_selector = selector.EntitySelector(
-        selector.EntitySelectorConfig(domain="sensor")
-    )
+def _sensor_selector() -> selector.EntitySelector:
+    return selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor"))
+
+
+def _vehicle_type_schema() -> vol.Schema:
+    """Return the first vehicle step: name and vehicle type."""
     return vol.Schema(
         {
             vol.Required(CONF_NAME): selector.TextSelector(),
@@ -109,29 +146,52 @@ def _vehicle_schema() -> vol.Schema:
                     translation_key="vehicle_type",
                 )
             ),
-            vol.Required(CONF_TRACKER_ENTITY_ID): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain="device_tracker")
-            ),
-            vol.Optional(CONF_ODOMETER_ENTITY_ID): sensor_selector,
-            vol.Optional(CONF_BATTERY_LEVEL_ENTITY_ID): sensor_selector,
-            vol.Optional(CONF_FUEL_LEVEL_ENTITY_ID): sensor_selector,
-            vol.Optional(CONF_USABLE_BATTERY_KWH): _capacity_selector(0.1, 1000),
-            vol.Optional(CONF_TANK_CAPACITY_L): _capacity_selector(1, 2000),
         }
     )
 
 
-def _clean_vehicle_input(user_input: dict[str, Any]) -> dict[str, Any]:
-    """Normalize vehicle form input before validating and storing it."""
-    data: dict[str, Any] = {
-        CONF_VEHICLE_TYPE: str(user_input.get(CONF_VEHICLE_TYPE) or VEHICLE_TYPE_EV)
+def _vehicle_entities_schema(vehicle_type: str) -> vol.Schema:
+    """Return the vehicle entity step with only type-appropriate fields."""
+    fields: dict[Any, Any] = {
+        vol.Required(CONF_TRACKER_ENTITY_ID): selector.EntitySelector(
+            selector.EntitySelectorConfig(domain="device_tracker")
+        ),
+        vol.Optional(CONF_ODOMETER_ENTITY_ID): _sensor_selector(),
     }
+
+    if vehicle_type in (VEHICLE_TYPE_EV, VEHICLE_TYPE_PHEV):
+        fields[vol.Optional(CONF_BATTERY_LEVEL_ENTITY_ID)] = _sensor_selector()
+        fields[vol.Optional(CONF_USABLE_BATTERY_KWH)] = _capacity_selector(0.1, 1000)
+
+    if vehicle_type in (VEHICLE_TYPE_ICE, VEHICLE_TYPE_PHEV):
+        fields[vol.Optional(CONF_FUEL_LEVEL_ENTITY_ID)] = _sensor_selector()
+        fields[vol.Optional(CONF_TANK_CAPACITY_L)] = _capacity_selector(1, 2000)
+
+    return vol.Schema(fields)
+
+
+def _clean_vehicle_input(
+    user_input: dict[str, Any], vehicle_type: str
+) -> dict[str, Any]:
+    """Normalize visible vehicle input before validating and storing it."""
+    data: dict[str, Any] = {CONF_VEHICLE_TYPE: vehicle_type}
+    allowed_keys = (
+        _ALLOWED_ROLE_KEYS[vehicle_type] | _ALLOWED_CAPACITY_KEYS[vehicle_type]
+    )
+
     for conf_key in ROLE_ENTITY_KEYS.values():
+        if conf_key not in allowed_keys:
+            continue
         entity_id = str(user_input.get(conf_key) or "").strip()
         if entity_id:
             data[conf_key] = entity_id
 
-    for conf_key in (CONF_USABLE_BATTERY_KWH, CONF_TANK_CAPACITY_L):
+    for conf_key in (
+        CONF_USABLE_BATTERY_KWH,
+        CONF_TANK_CAPACITY_L,
+    ):
+        if conf_key not in allowed_keys:
+            continue
         raw_value = user_input.get(conf_key)
         if raw_value not in (None, ""):
             data[conf_key] = float(raw_value)
@@ -272,6 +332,22 @@ class TourmetryConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def async_on_create_entry(self, result: ConfigFlowResult) -> ConfigFlowResult:
+        """Continue directly with adding the first vehicle."""
+        entry = result.get("result")
+        if entry is None:
+            return result
+
+        subentry_result = await self.hass.config_entries.subentries.async_init(
+            (entry.entry_id, SUBENTRY_TYPE_VEHICLE),
+            context=SubentryFlowContext(source=SOURCE_USER),
+        )
+        result["next_flow"] = (
+            FlowType.CONFIG_SUBENTRIES_FLOW,
+            subentry_result["flow_id"],
+        )
+        return result
+
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -291,7 +367,9 @@ class TourmetryConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors = await self._async_validate_influx_config(config)
                 if not errors:
                     return self.async_update_reload_and_abort(
-                        entry, data=config.as_dict()
+                        entry,
+                        data=config.as_dict(),
+                        reason="reconfigure_successful",
                     )
 
         schema = _influx_schema()
@@ -308,22 +386,59 @@ class TourmetryConfigFlow(ConfigFlow, domain=DOMAIN):
 class VehicleSubentryFlow(ConfigSubentryFlow):
     """Add and configure a vehicle below the TourMetry config entry."""
 
+    _vehicle_name: str | None = None
+    _vehicle_type: str | None = None
     _pending: _PendingVehicle | None = None
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        """Collect vehicle details and selected entities, then preview them."""
+        """Choose the vehicle name and type first."""
         errors: dict[str, str] = {}
 
         if user_input is not None:
             name = str(user_input.get(CONF_NAME) or "").strip()
-            data = _clean_vehicle_input(user_input)
-
+            vehicle_type = str(user_input.get(CONF_VEHICLE_TYPE) or "")
             if not name:
                 errors[CONF_NAME] = "invalid_name"
-            if data[CONF_VEHICLE_TYPE] not in VEHICLE_TYPES:
+            if vehicle_type not in VEHICLE_TYPES:
                 errors[CONF_VEHICLE_TYPE] = "invalid_vehicle_type"
+
+            self._vehicle_name = name or None
+            self._vehicle_type = vehicle_type if vehicle_type in VEHICLE_TYPES else None
+            if not errors:
+                return await self.async_step_entities()
+
+        schema = _vehicle_type_schema()
+        if user_input is not None:
+            schema = self.add_suggested_values_to_schema(schema, user_input)
+        elif self._vehicle_name or self._vehicle_type:
+            schema = self.add_suggested_values_to_schema(
+                schema,
+                {
+                    CONF_NAME: self._vehicle_name or "",
+                    CONF_VEHICLE_TYPE: self._vehicle_type or VEHICLE_TYPE_EV,
+                },
+            )
+
+        return self.async_show_form(
+            step_id="user",
+            data_schema=schema,
+            errors=errors,
+        )
+
+    async def async_step_entities(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Select type-appropriate entities and capacity values."""
+        if self._vehicle_name is None or self._vehicle_type not in VEHICLE_TYPES:
+            return await self.async_step_user()
+
+        vehicle_type = self._vehicle_type
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            data = _clean_vehicle_input(user_input, vehicle_type)
 
             for role, conf_key in ROLE_ENTITY_KEYS.items():
                 entity_id = data.get(conf_key)
@@ -361,19 +476,19 @@ class VehicleSubentryFlow(ConfigSubentryFlow):
                     errors["base"] = "unknown"
                 else:
                     self._pending = _PendingVehicle(
-                        name=name,
+                        name=self._vehicle_name,
                         data=data,
                         bindings=bindings,
                         previews=previews,
                     )
                     return await self.async_step_confirm()
 
-        schema = _vehicle_schema()
+        schema = _vehicle_entities_schema(vehicle_type)
         if user_input is not None:
             schema = self.add_suggested_values_to_schema(schema, user_input)
 
         return self.async_show_form(
-            step_id="user",
+            step_id="entities",
             data_schema=schema,
             errors=errors,
         )
@@ -383,6 +498,8 @@ class VehicleSubentryFlow(ConfigSubentryFlow):
     ) -> SubentryFlowResult:
         """Show the discovered InfluxDB mappings and save on confirmation."""
         if self._pending is None:
+            if self._vehicle_type in VEHICLE_TYPES:
+                return await self.async_step_entities()
             return await self.async_step_user()
 
         if user_input is not None:

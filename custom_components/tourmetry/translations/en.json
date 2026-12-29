@@ -46,7 +46,8 @@
       "unknown": "Unexpected error while connecting to InfluxDB."
     },
     "abort": {
-      "single_instance_allowed": "TourMetry is already configured. Only one instance is needed."
+      "single_instance_allowed": "TourMetry is already configured. Only one instance is needed.",
+      "reconfigure_successful": "The InfluxDB connection was updated successfully. Configured vehicles were kept."
     }
   },
   "config_subentries": {
@@ -58,10 +59,20 @@
       "step": {
         "user": {
           "title": "Add vehicle",
-          "description": "Select the vehicle's Home Assistant entities. TourMetry looks up the matching InfluxDB measurements and shows a preview before saving.",
+          "description": "Choose a name and vehicle type. The next step only shows fields that fit this type.",
           "data": {
             "name": "Vehicle name",
-            "vehicle_type": "Vehicle type",
+            "vehicle_type": "Vehicle type"
+          },
+          "data_description": {
+            "name": "Display name, for example the vehicle's nickname.",
+            "vehicle_type": "Electric vehicle, combustion vehicle or plug-in hybrid. Unused entity fields are hidden in the next step."
+          }
+        },
+        "entities": {
+          "title": "Vehicle entities",
+          "description": "Select entities from your vehicle integration. Required fields are marked. TourMetry looks up the matching InfluxDB measurements and shows a preview before saving.",
+          "data": {
             "tracker_entity_id": "Location tracker",
             "odometer_entity_id": "Odometer (optional)",
             "battery_level_entity_id": "Battery level (optional)",
@@ -70,14 +81,12 @@
             "tank_capacity_l": "Tank capacity in litres (optional)"
           },
           "data_description": {
-            "name": "Display name, for example the vehicle's nickname.",
-            "vehicle_type": "Electric vehicle, combustion vehicle or plug-in hybrid.",
-            "tracker_entity_id": "The device tracker whose history is stored in InfluxDB. Required.",
-            "odometer_entity_id": "Sensor with total distance, used as the primary trip distance if available.",
-            "battery_level_entity_id": "State of charge sensor for EV or PHEV.",
-            "fuel_level_entity_id": "Fuel level sensor for ICE or PHEV.",
-            "usable_battery_kwh": "Required to estimate consumption from battery percentage. No default is assumed.",
-            "tank_capacity_l": "Required to estimate consumption from fuel percentage. No default is assumed."
+            "tracker_entity_id": "Required. The device tracker whose location history is stored in InfluxDB.",
+            "odometer_entity_id": "Optional. Sensor with total distance, used as the primary trip distance if available.",
+            "battery_level_entity_id": "Optional. State of charge sensor for EV or PHEV.",
+            "fuel_level_entity_id": "Optional. Fuel level sensor for combustion vehicle or PHEV.",
+            "usable_battery_kwh": "Optional. Required to estimate consumption from battery percentage. No default is assumed.",
+            "tank_capacity_l": "Optional. Required to estimate consumption from fuel percentage. No default is assumed."
           }
         },
         "confirm": {

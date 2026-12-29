@@ -46,7 +46,8 @@
       "unknown": "Unerwarteter Fehler beim Verbinden mit InfluxDB."
     },
     "abort": {
-      "single_instance_allowed": "TourMetry ist bereits eingerichtet. Es wird nur eine Instanz benötigt."
+      "single_instance_allowed": "TourMetry ist bereits eingerichtet. Es wird nur eine Instanz benötigt.",
+      "reconfigure_successful": "Die InfluxDB-Verbindung wurde erfolgreich aktualisiert. Konfigurierte Fahrzeuge bleiben erhalten."
     }
   },
   "config_subentries": {
@@ -58,10 +59,20 @@
       "step": {
         "user": {
           "title": "Fahrzeug hinzufügen",
-          "description": "Wähle die Home-Assistant-Entitäten des Fahrzeugs. TourMetry sucht die passenden InfluxDB-Messreihen und zeigt vor dem Speichern eine Vorschau.",
+          "description": "Wähle einen Namen und den Fahrzeugtyp. Im nächsten Schritt werden nur die Felder angezeigt, die zu diesem Typ passen.",
           "data": {
             "name": "Fahrzeugname",
-            "vehicle_type": "Fahrzeugtyp",
+            "vehicle_type": "Fahrzeugtyp"
+          },
+          "data_description": {
+            "name": "Anzeigename, zum Beispiel der Spitzname des Fahrzeugs.",
+            "vehicle_type": "Elektroauto, Verbrenner oder Plug-in-Hybrid. Nicht benötigte Entitätsfelder werden im nächsten Schritt ausgeblendet."
+          }
+        },
+        "entities": {
+          "title": "Fahrzeug-Entitäten",
+          "description": "Wähle die Entitäten deiner Fahrzeugintegration. Pflichtfelder sind markiert. TourMetry sucht die passenden InfluxDB-Messreihen und zeigt vor dem Speichern eine Vorschau.",
+          "data": {
             "tracker_entity_id": "Standort-Tracker",
             "odometer_entity_id": "Kilometerstand (optional)",
             "battery_level_entity_id": "Akkustand (optional)",
@@ -70,14 +81,12 @@
             "tank_capacity_l": "Tankvolumen in Litern (optional)"
           },
           "data_description": {
-            "name": "Anzeigename, zum Beispiel der Spitzname des Fahrzeugs.",
-            "vehicle_type": "Elektroauto, Verbrenner oder Plug-in-Hybrid.",
-            "tracker_entity_id": "Der Device Tracker, dessen Verlauf in InfluxDB gespeichert wird. Pflichtfeld.",
-            "odometer_entity_id": "Sensor für die Gesamtstrecke, wird bevorzugt als Fahrtdistanz genutzt.",
-            "battery_level_entity_id": "Ladezustandssensor für EV oder PHEV.",
-            "fuel_level_entity_id": "Tankfüllungssensor für Verbrenner oder PHEV.",
-            "usable_battery_kwh": "Erforderlich, um den Verbrauch aus dem Akkustand zu schätzen. Es gibt keinen Standardwert.",
-            "tank_capacity_l": "Erforderlich, um den Verbrauch aus der Tankfüllung zu schätzen. Es gibt keinen Standardwert."
+            "tracker_entity_id": "Pflichtfeld. Der Device Tracker, dessen Standortverlauf in InfluxDB gespeichert wird.",
+            "odometer_entity_id": "Optional. Sensor für die Gesamtstrecke, wird bevorzugt als Fahrtdistanz genutzt.",
+            "battery_level_entity_id": "Optional. Ladezustandssensor für EV oder PHEV.",
+            "fuel_level_entity_id": "Optional. Tankfüllungssensor für Verbrenner oder PHEV.",
+            "usable_battery_kwh": "Optional. Erforderlich, um den Verbrauch aus dem Akkustand zu schätzen. Es gibt keinen Standardwert.",
+            "tank_capacity_l": "Optional. Erforderlich, um den Verbrauch aus der Tankfüllung zu schätzen. Es gibt keinen Standardwert."
           }
         },
         "confirm": {

@@ -511,13 +511,14 @@ Z = globalThis, Q = class extends y {
 };
 Q._$litElement$ = !0, Q.finalized = !0, Z.litElementHydrateSupport?.({ LitElement: Q }), (0, Z.litElementPolyfillSupport)?.({ LitElement: Q }), (Z.litElementVersions ??= []).push("4.2.2");
 // src/tourmetry-panel.ts
-var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.1.3", nt = {
+var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.1.4", nt = {
 	de: {
 		menuLabel: "Menü öffnen",
 		eyebrow: "Home Assistant Integration · Meilenstein 1",
 		heroTitle: "Deine Fahrten. Klar auf der Karte.",
 		heroLead: "TourMetry macht aus deinem Fahrtenverlauf in InfluxDB ein verständliches Fahrtenbuch: Strecke, Dauer, Distanz und Verbrauch – direkt in Home Assistant.",
 		statusPill: "Datenanbindung aktiv",
+		statusPillError: "Datenvorschau nicht verfügbar",
 		builtTitle: "Was schon steht",
 		builtItems: [
 			"Integration und Sidebar-Panel in Home Assistant",
@@ -551,6 +552,18 @@ var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.1.3", nt = {
 			ice: "Verbrenner",
 			phev: "Plug-in-Hybrid"
 		},
+		previewTitle: "Datenvorschau",
+		previewHint: "Live aus InfluxDB – die neuesten Messpunkte der zugeordneten Entitäten.",
+		previewLoading: "Datenvorschau wird geladen …",
+		previewError: "Datenvorschau konnte nicht geladen werden. Prüfe die InfluxDB-Verbindung.",
+		previewRefresh: "Aktualisieren",
+		previewNoData: "Noch keine Messpunkte in den letzten 30 Tagen.",
+		previewRoleLabels: {
+			tracker: "Standort",
+			odometer: "Kilometerstand",
+			battery_level: "Akkustand",
+			fuel_level: "Tankfüllung"
+		},
 		systemTitle: "System",
 		labels: {
 			version: "TourMetry",
@@ -569,6 +582,7 @@ var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.1.3", nt = {
 		heroTitle: "Your trips. Clear on the map.",
 		heroLead: "TourMetry turns your vehicle history in InfluxDB into a readable trip log: route, duration, distance and consumption — right inside Home Assistant.",
 		statusPill: "Data connection active",
+		statusPillError: "Data preview unavailable",
 		builtTitle: "Already in place",
 		builtItems: [
 			"Integration and sidebar panel in Home Assistant",
@@ -601,6 +615,18 @@ var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.1.3", nt = {
 			ev: "Electric vehicle",
 			ice: "Combustion vehicle",
 			phev: "Plug-in hybrid"
+		},
+		previewTitle: "Data preview",
+		previewHint: "Live from InfluxDB – the latest samples of the mapped entities.",
+		previewLoading: "Loading data preview …",
+		previewError: "Could not load the data preview. Check the InfluxDB connection.",
+		previewRefresh: "Refresh",
+		previewNoData: "No samples in the last 30 days yet.",
+		previewRoleLabels: {
+			tracker: "Location",
+			odometer: "Odometer",
+			battery_level: "Battery level",
+			fuel_level: "Fuel level"
 		},
 		systemTitle: "System",
 		labels: {
@@ -662,7 +688,11 @@ var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.1.3", nt = {
 		hass: { attribute: !1 },
 		narrow: { type: Boolean },
 		panel: { attribute: !1 },
-		vehicles: { state: !0 }
+		vehicles: { state: !0 },
+		_preview: { state: !0 },
+		_previewLoading: { state: !0 },
+		_previewError: { state: !0 },
+		_selectedVehicleId: { state: !0 }
 	};
 	_vehiclesRequested = !1;
 	static styles = o`
@@ -844,6 +874,16 @@ var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.1.3", nt = {
       border-radius: 50%;
       background: var(--tm-teal);
       box-shadow: 0 0 0 4px rgba(15, 159, 143, 0.14);
+    }
+
+    .status-pill.error {
+      background: rgba(179, 38, 30, 0.1);
+      border-color: rgba(179, 38, 30, 0.25);
+    }
+
+    .status-pill.error .status-dot {
+      background: var(--error-color, #b3261e);
+      box-shadow: 0 0 0 4px rgba(179, 38, 30, 0.14);
     }
 
     .chip {
@@ -1044,6 +1084,150 @@ var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.1.3", nt = {
       margin-top: 18px;
     }
 
+    .vehicle-item.selected {
+      border-color: var(--tm-teal);
+      box-shadow: 0 0 0 1px var(--tm-teal);
+    }
+
+    .vehicle-preview-button,
+    .ghost-button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 32px;
+      padding: 4px 12px;
+      border: 1px solid var(--tm-border);
+      border-radius: 999px;
+      background: transparent;
+      color: var(--tm-teal);
+      font: inherit;
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .vehicle-preview-button {
+      margin-top: 12px;
+    }
+
+    .vehicle-preview-button:hover,
+    .ghost-button:hover {
+      background: var(--tm-teal-soft);
+    }
+
+    .preview-panel {
+      margin-top: 20px;
+      padding-top: 18px;
+      border-top: 1px solid var(--tm-border);
+    }
+
+    .preview-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px 16px;
+    }
+
+    .preview-head h3 {
+      margin: 0;
+      font-size: 0.96rem;
+      font-weight: 750;
+    }
+
+    .preview-head p {
+      margin: 4px 0 0;
+      color: var(--tm-muted);
+      font-size: 0.84rem;
+    }
+
+    .preview-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin-top: 14px;
+    }
+
+    .preview-role {
+      padding: 13px 15px;
+      border: 1px solid var(--tm-border);
+      border-radius: 14px;
+      background: color-mix(
+        in srgb,
+        var(--primary-background-color, #f3f6f8) 55%,
+        transparent
+      );
+    }
+
+    .preview-role-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 4px 10px;
+    }
+
+    .preview-role-name {
+      font-size: 0.88rem;
+      font-weight: 750;
+    }
+
+    .preview-measurement {
+      color: var(--tm-muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.74rem;
+      overflow-wrap: anywhere;
+    }
+
+    .sample-list {
+      display: grid;
+      gap: 6px;
+      margin: 10px 0 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .sample-list li {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 4px 10px;
+      font-size: 0.8rem;
+    }
+
+    .sample-time {
+      color: var(--tm-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .sample-value {
+      font-weight: 650;
+      font-variant-numeric: tabular-nums;
+      overflow-wrap: anywhere;
+    }
+
+    .preview-status,
+    .preview-role-empty,
+    .preview-role-error {
+      margin: 8px 0 0;
+      color: var(--tm-muted);
+      font-size: 0.84rem;
+    }
+
+    .preview-panel > .preview-status {
+      margin: 0;
+    }
+
+    .preview-panel > .ghost-button {
+      margin-top: 10px;
+    }
+
+    .preview-error,
+    .preview-role-error {
+      color: var(--error-color, #b3261e);
+    }
+
     .system-grid {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1155,12 +1339,118 @@ var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.1.3", nt = {
 	async _loadVehicles() {
 		let e = this.hass?.callApi;
 		if (typeof e != "function") this.vehicles = [];
-		else try {
-			let t = await e.call(this.hass, "GET", "tourmetry/vehicles");
-			this.vehicles = Array.isArray(t?.vehicles) ? t.vehicles : [];
-		} catch {
-			this.vehicles = [];
+		else {
+			try {
+				let t = await e.call(this.hass, "GET", "tourmetry/vehicles");
+				this.vehicles = Array.isArray(t?.vehicles) ? t.vehicles : [];
+			} catch {
+				this.vehicles = [];
+			}
+			this.vehicles.length > 0 && await this._loadPreview(this.vehicles[0].id);
 		}
+	}
+	async _loadPreview(e) {
+		this._selectedVehicleId = e, this._previewLoading = !0, this._previewError = !1;
+		let t = this.hass?.callApi;
+		if (typeof t != "function") this._preview = void 0, this._previewLoading = !1;
+		else try {
+			let n = await t.call(this.hass, "GET", `tourmetry/vehicles/${encodeURIComponent(e)}/preview`);
+			this._preview = n, this._previewError = !!n?.error;
+		} catch {
+			this._preview = void 0, this._previewError = !0;
+		} finally {
+			this._previewLoading = !1;
+		}
+	}
+	_formatTimestamp(e) {
+		let t = new Date(e);
+		if (Number.isNaN(t.getTime())) return e;
+		let n = this.language === "de" ? "de-DE" : "en-GB";
+		return t.toLocaleString(n, {
+			day: "2-digit",
+			month: "2-digit",
+			hour: "2-digit",
+			minute: "2-digit"
+		});
+	}
+	_formatSample(e, t) {
+		if (e.role === "tracker") {
+			let e = t.values.latitude, n = t.values.longitude;
+			return typeof e == "number" && typeof n == "number" ? `${e.toFixed(5)}, ${n.toFixed(5)}` : this.copy.notAvailable;
+		}
+		let n = t.values.value;
+		if (typeof n != "number") return n == null ? this.copy.notAvailable : String(n);
+		let r = this.language === "de" ? "de-DE" : "en-GB", i = new Intl.NumberFormat(r, { maximumFractionDigits: 2 }).format(n);
+		return e.unit ? `${i} ${e.unit}` : i;
+	}
+	_renderPreview() {
+		let e = this.copy;
+		if (this._previewLoading) return B`
+        <div class="preview-panel">
+          <p class="preview-status">${e.previewLoading}</p>
+        </div>
+      `;
+		if (this._previewError) return B`
+        <div class="preview-panel">
+          <p class="preview-status preview-error">${e.previewError}</p>
+          ${this._selectedVehicleId ? B`
+                <button
+                  class="ghost-button"
+                  type="button"
+                  @click=${() => void this._loadPreview(this._selectedVehicleId ?? "")}
+                >
+                  ${e.previewRefresh}
+                </button>
+              ` : U}
+        </div>
+      `;
+		let t = this._preview?.roles ?? [];
+		return !this._preview || t.length === 0 ? U : B`
+      <div class="preview-panel">
+        <div class="preview-head">
+          <div>
+            <h3>${e.previewTitle}</h3>
+            <p>${e.previewHint}</p>
+          </div>
+          <button
+            class="ghost-button"
+            type="button"
+            @click=${() => this._selectedVehicleId && void this._loadPreview(this._selectedVehicleId)}
+          >
+            ${e.previewRefresh}
+          </button>
+        </div>
+        <div class="preview-grid">
+          ${t.map((t) => {
+			let n = e.previewRoleLabels[t.role] ?? t.role, r = t.samples ?? [];
+			return B`
+              <div class="preview-role">
+                <div class="preview-role-head">
+                  <span class="preview-role-name">${n}</span>
+                  <span class="preview-measurement"
+                    >${t.measurement ?? ""}</span
+                  >
+                </div>
+                ${t.error ? B`<p class="preview-role-error">${t.error}</p>` : r.length === 0 ? B`<p class="preview-role-empty">${e.previewNoData}</p>` : B`
+                        <ul class="sample-list">
+                          ${r.map((e) => B`
+                              <li>
+                                <span class="sample-time"
+                                  >${this._formatTimestamp(e.timestamp)}</span
+                                >
+                                <span class="sample-value"
+                                  >${this._formatSample(t, e)}</span
+                                >
+                              </li>
+                            `)}
+                        </ul>
+                      `}
+              </div>
+            `;
+		})}
+        </div>
+      </div>
+    `;
 	}
 	_renderVehicles() {
 		let e = this.copy, t = this.vehicles ?? [];
@@ -1169,9 +1459,9 @@ var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.1.3", nt = {
         ${t.map((t) => {
 			let n = e.vehicleTypes[t.vehicle_type ?? ""] ?? t.vehicle_type ?? "", r = [];
 			typeof t.usable_battery_kwh == "number" && t.usable_battery_kwh > 0 && r.push(`${t.usable_battery_kwh} kWh`), typeof t.tank_capacity_l == "number" && t.tank_capacity_l > 0 && r.push(`${t.tank_capacity_l} l`);
-			let i = Object.keys(t.roles ?? {}).length;
+			let i = Object.keys(t.roles ?? {}).length, a = this._selectedVehicleId === t.id;
 			return B`
-            <div class="vehicle-item">
+            <div class="vehicle-item ${a ? "selected" : ""}">
               <div class="vehicle-head">
                 <span class="vehicle-name">${t.name}</span>
                 ${n ? B`<span class="vehicle-tag">${n}</span>` : U}
@@ -1179,10 +1469,19 @@ var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.1.3", nt = {
               <p class="vehicle-meta">
                 ${e.mappedEntities(i)}${r.length > 0 ? ` · ${r.join(" · ")}` : ""}
               </p>
+              <button
+                class="vehicle-preview-button"
+                type="button"
+                aria-pressed=${a ? "true" : "false"}
+                @click=${() => void this._loadPreview(t.id)}
+              >
+                ${e.previewTitle}
+              </button>
             </div>
           `;
 		})}
       </div>
+      ${this._renderPreview()}
     `;
 	}
 	render() {
@@ -1221,9 +1520,9 @@ var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.1.3", nt = {
             <h1>${e.heroTitle}</h1>
             <p class="lead">${e.heroLead}</p>
             <div class="pill-row">
-              <span class="status-pill">
+              <span class="status-pill ${this._previewError ? "error" : ""}">
                 <span class="status-dot" aria-hidden="true"></span>
-                ${e.statusPill}
+                ${this._previewError ? e.statusPillError : e.statusPill}
               </span>
               <span class="chip">Home Assistant</span>
               <span class="chip">M1 · ${t}</span>

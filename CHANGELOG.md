@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-29
+
+### Added
+
+- Live data preview in the TourMetry panel for each configured vehicle (`/api/tourmetry/vehicles/{id}/preview`)
+- First vehicle setup starts automatically after the InfluxDB connection is saved
+- Explicit translated success message after reconfiguring the InfluxDB connection
+- Field labels and info descriptions for the vehicle flows, verified by Home Assistant translation tests
+
+### Changed
+
+- Vehicle setup is split into vehicle type, type-specific entities and confirmation steps
+- EV, ICE and PHEV only show the entity and capacity fields that apply to the selected type; required fields are marked as such
+- InfluxDB add-on detection no longer depends on the hassio component being loaded and falls back to the add-on list cache when detailed info is not ready
+
+### Fixed
+
+- Empty closing message after the InfluxDB setup/reconfigure flow
+
 ## [0.1.3] - 2026-12-29
 
 ### Fixed

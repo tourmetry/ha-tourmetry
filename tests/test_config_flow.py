@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import voluptuous as vol
 
 from custom_components.tourmetry import config_flow as config_flow_module
 from custom_components.tourmetry.config_flow import (
@@ -18,6 +19,7 @@ from custom_components.tourmetry.const import (
     CONF_BATTERY_LEVEL_ENTITY_ID,
     CONF_DATABASE,
     CONF_ENTITY_BINDINGS,
+    CONF_FUEL_LEVEL_ENTITY_ID,
     CONF_NAME,
     CONF_ODOMETER_ENTITY_ID,
     CONF_PASSWORD,
@@ -33,6 +35,8 @@ from custom_components.tourmetry.const import (
     ROLE_TRACKER,
     SUBENTRY_TYPE_VEHICLE,
     VEHICLE_TYPE_EV,
+    VEHICLE_TYPE_ICE,
+    VEHICLE_TYPE_PHEV,
 )
 from custom_components.tourmetry.influx import (
     InfluxAuthError,
@@ -188,10 +192,17 @@ def _sample_data_and_previews() -> tuple[
     return bindings, previews
 
 
-def _valid_vehicle_input(**overrides: Any) -> dict[str, Any]:
+def _vehicle_type_input(**overrides: Any) -> dict[str, Any]:
     data = {
         CONF_NAME: "ZIG-LO 10 E",
         CONF_VEHICLE_TYPE: VEHICLE_TYPE_EV,
+    }
+    data.update(overrides)
+    return data
+
+
+def _vehicle_entities_input(**overrides: Any) -> dict[str, Any]:
+    data = {
         CONF_TRACKER_ENTITY_ID: TRACKER_ENTITY,
         CONF_ODOMETER_ENTITY_ID: ODOMETER_ENTITY,
         CONF_BATTERY_LEVEL_ENTITY_ID: BATTERY_ENTITY,
@@ -199,6 +210,15 @@ def _valid_vehicle_input(**overrides: Any) -> dict[str, Any]:
     }
     data.update(overrides)
     return data
+
+
+def _start_vehicle_flow(
+    flow: VehicleSubentryFlow, vehicle_type: str = VEHICLE_TYPE_EV
+) -> dict[str, Any]:
+    """Submit the name/type step and return the entities form."""
+    return asyncio.run(
+        flow.async_step_user(_vehicle_type_input(**{CONF_VEHICLE_TYPE: vehicle_type}))
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -505,7 +525,11 @@ def test_vehicle_flow_previews_and_creates_subentry(
     }
     flow = _vehicle_flow(states=states)
 
-    confirm = asyncio.run(flow.async_step_user(_valid_vehicle_input()))
+    entities_form = asyncio.run(flow.async_step_user(_vehicle_type_input()))
+    assert entities_form["type"] == "form"
+    assert entities_form["step_id"] == "entities"
+
+    confirm = asyncio.run(flow.async_step_entities(_vehicle_entities_input()))
 
     assert confirm["type"] == "form"
     assert confirm["step_id"] == "confirm"
@@ -519,6 +543,7 @@ def test_vehicle_flow_previews_and_creates_subentry(
         ODOMETER_ENTITY: "km",
         BATTERY_ENTITY: "%",
     }
+    assert captured["requested"][CONF_VEHICLE_TYPE] == VEHICLE_TYPE_EV
 
     created = asyncio.run(flow.async_step_confirm({}))
 
@@ -554,17 +579,53 @@ def test_vehicle_flow_accepts_optional_capacities_omitted(
 
     monkeypatch.setattr(config_flow_module, "async_preview_vehicle", fake_preview)
     flow = _vehicle_flow()
-    user_input = _valid_vehicle_input()
-    user_input.pop(CONF_USABLE_BATTERY_KWH)
-    user_input.pop(CONF_ODOMETER_ENTITY_ID)
-    user_input.pop(CONF_BATTERY_LEVEL_ENTITY_ID)
 
-    assert asyncio.run(flow.async_step_user(user_input))["step_id"] == "confirm"
+    assert _start_vehicle_flow(flow)["step_id"] == "entities"
+    confirm = asyncio.run(
+        flow.async_step_entities({CONF_TRACKER_ENTITY_ID: TRACKER_ENTITY})
+    )
+    assert confirm["step_id"] == "confirm"
     created = asyncio.run(flow.async_step_confirm({}))
 
     assert CONF_USABLE_BATTERY_KWH not in created["data"]
     assert CONF_TANK_CAPACITY_L not in created["data"]
     assert created["data"][CONF_ENTITY_BINDINGS].keys() == {ROLE_TRACKER}
+
+
+def test_vehicle_flow_ignores_hidden_fields_for_ev(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bindings, previews = _sample_data_and_previews()
+
+    async def fake_preview(
+        client: Any,
+        requested: dict[str, Any],
+        unit_hints: dict[str, str | None],
+    ) -> tuple[dict[str, EntityBinding], dict[str, RolePreview]]:
+        del client, requested, unit_hints
+        return {ROLE_TRACKER: bindings[ROLE_TRACKER]}, {
+            ROLE_TRACKER: previews[ROLE_TRACKER]
+        }
+
+    monkeypatch.setattr(config_flow_module, "async_preview_vehicle", fake_preview)
+    flow = _vehicle_flow()
+    assert _start_vehicle_flow(flow, VEHICLE_TYPE_EV)["step_id"] == "entities"
+
+    confirm = asyncio.run(
+        flow.async_step_entities(
+            _vehicle_entities_input(
+                **{
+                    CONF_FUEL_LEVEL_ENTITY_ID: "sensor.car_fuel",
+                    CONF_TANK_CAPACITY_L: 60.0,
+                }
+            )
+        )
+    )
+    assert confirm["step_id"] == "confirm"
+    created = asyncio.run(flow.async_step_confirm({}))
+
+    assert CONF_FUEL_LEVEL_ENTITY_ID not in created["data"]
+    assert CONF_TANK_CAPACITY_L not in created["data"]
 
 
 def test_vehicle_flow_reports_mapping_error(
@@ -580,11 +641,12 @@ def test_vehicle_flow_reports_mapping_error(
 
     monkeypatch.setattr(config_flow_module, "async_preview_vehicle", fake_preview)
     flow = _vehicle_flow()
+    assert _start_vehicle_flow(flow)["step_id"] == "entities"
 
-    result = asyncio.run(flow.async_step_user(_valid_vehicle_input()))
+    result = asyncio.run(flow.async_step_entities(_vehicle_entities_input()))
 
     assert result["type"] == "form"
-    assert result["step_id"] == "user"
+    assert result["step_id"] == "entities"
     assert result["errors"] == {CONF_ODOMETER_ENTITY_ID: "mapping_not_found"}
 
 
@@ -597,27 +659,44 @@ def test_vehicle_flow_reports_mapping_error(
             CONF_VEHICLE_TYPE,
             "invalid_vehicle_type",
         ),
-        (
-            {CONF_TRACKER_ENTITY_ID: "sensor.not_a_tracker"},
-            CONF_TRACKER_ENTITY_ID,
-            "invalid_entity",
-        ),
-        (
-            {CONF_ODOMETER_ENTITY_ID: "device_tracker.not_a_sensor"},
-            CONF_ODOMETER_ENTITY_ID,
-            "invalid_entity",
-        ),
     ],
 )
-def test_vehicle_flow_validates_input(
+def test_vehicle_flow_validates_type_step(
     overrides: dict[str, Any], error_key: str, error_value: str
 ) -> None:
     flow = _vehicle_flow()
 
-    result = asyncio.run(flow.async_step_user(_valid_vehicle_input(**overrides)))
+    result = asyncio.run(flow.async_step_user(_vehicle_type_input(**overrides)))
 
     assert result["type"] == "form"
+    assert result["step_id"] == "user"
     assert result["errors"][error_key] == error_value
+
+
+@pytest.mark.parametrize(
+    ("overrides", "error_key"),
+    [
+        (
+            {CONF_TRACKER_ENTITY_ID: "sensor.not_a_tracker"},
+            CONF_TRACKER_ENTITY_ID,
+        ),
+        (
+            {CONF_ODOMETER_ENTITY_ID: "device_tracker.not_a_sensor"},
+            CONF_ODOMETER_ENTITY_ID,
+        ),
+    ],
+)
+def test_vehicle_flow_validates_entities_step(
+    overrides: dict[str, Any], error_key: str
+) -> None:
+    flow = _vehicle_flow()
+    assert _start_vehicle_flow(flow)["step_id"] == "entities"
+
+    result = asyncio.run(flow.async_step_entities(_vehicle_entities_input(**overrides)))
+
+    assert result["type"] == "form"
+    assert result["step_id"] == "entities"
+    assert result["errors"][error_key] == "invalid_entity"
 
 
 def test_vehicle_flow_aborts_on_duplicate_tracker(
@@ -637,8 +716,9 @@ def test_vehicle_flow_aborts_on_duplicate_tracker(
     existing = FakeSubentry(title="Car", unique_id=TRACKER_ENTITY)
     flow = _vehicle_flow(subentries=[existing])
 
+    assert _start_vehicle_flow(flow)["step_id"] == "entities"
     assert (
-        asyncio.run(flow.async_step_user(_valid_vehicle_input()))["step_id"]
+        asyncio.run(flow.async_step_entities(_vehicle_entities_input()))["step_id"]
         == "confirm"
     )
     result = asyncio.run(flow.async_step_confirm({}))
@@ -651,3 +731,26 @@ def test_vehicle_flow_confirm_without_pending_returns_to_user_form() -> None:
 
     assert result["type"] == "form"
     assert result["step_id"] == "user"
+
+
+def test_vehicle_schemas_hide_unused_fields_and_mark_required() -> None:
+    type_schema = config_flow_module._vehicle_type_schema()
+    type_markers = {marker.schema: marker for marker in type_schema.schema}
+    assert isinstance(type_markers[CONF_NAME], vol.Required)
+    assert isinstance(type_markers[CONF_VEHICLE_TYPE], vol.Required)
+
+    expected_capacity = {
+        VEHICLE_TYPE_EV: (True, False),
+        VEHICLE_TYPE_ICE: (False, True),
+        VEHICLE_TYPE_PHEV: (True, True),
+    }
+    for vehicle_type, (has_battery, has_tank) in expected_capacity.items():
+        schema = config_flow_module._vehicle_entities_schema(vehicle_type)
+        markers = {marker.schema: marker for marker in schema.schema}
+        assert isinstance(markers[CONF_TRACKER_ENTITY_ID], vol.Required)
+        assert isinstance(markers[CONF_ODOMETER_ENTITY_ID], vol.Optional)
+
+        assert (CONF_BATTERY_LEVEL_ENTITY_ID in markers) is has_battery
+        assert (CONF_USABLE_BATTERY_KWH in markers) is has_battery
+        assert (CONF_FUEL_LEVEL_ENTITY_ID in markers) is has_tank
+        assert (CONF_TANK_CAPACITY_L in markers) is has_tank

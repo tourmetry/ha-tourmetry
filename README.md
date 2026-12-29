@@ -48,10 +48,14 @@ Manual installation: copy `custom_components/tourmetry` into your Home Assistant
 2. Enter the InfluxDB 1.x URL, database, an optional read-only username/password and whether to verify TLS certificates. TourMetry checks the connection and that the database exists.
 
    When TourMetry runs under the Home Assistant Supervisor and the InfluxDB 1.x add-on is installed, the config flow suggests its internal URL, for example `http://a0d7b954-influxdb:8086`. That hostname only resolves inside Home Assistant and avoids using a LAN IP. The credentials still have to be entered manually; add-on options are never read.
-3. Open the TourMetry integration entry and choose **Add vehicle**.
-4. Select the vehicle type, the device tracker and optional sensors for odometer, battery level and fuel level. Usable battery capacity and tank capacity are optional and have no default values.
+3. After saving the connection, TourMetry continues directly with **Add vehicle** (it can be reopened later from the integration entry).
+4. Choose a name and the vehicle type first. The next step only shows matching fields:
+   - **EV:** location tracker (required), odometer, battery level, usable battery capacity
+   - **Combustion vehicle:** location tracker (required), odometer, fuel level, tank capacity
+   - **Plug-in hybrid:** all of the above
+   Usable battery capacity and tank capacity are optional and have no default values.
 5. TourMetry looks up matching measurements by the `entity_id` tag, picks fields containing the expected values and shows the discovered mappings together with the latest samples.
-6. Confirm to save the vehicle. The panel lists configured vehicles.
+6. Confirm to save the vehicle. The panel lists configured vehicles and shows a **live data preview** with the latest samples from InfluxDB; use **Refresh** to reload it.
 
 ### InfluxDB requirements
 
