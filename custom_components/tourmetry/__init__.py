@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 
 from homeassistant.components import panel_custom
@@ -10,11 +11,14 @@ from homeassistant.components.frontend import async_remove_panel
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
     BRAND_NAME,
     DATA_PANEL_REGISTERED,
     DATA_STATIC_REGISTERED,
+    DATA_VIEW_REGISTERED,
     DOMAIN,
     PANEL_ELEMENT,
     PANEL_ICON,
@@ -25,14 +29,39 @@ from .const import (
     REPOSITORY_URL,
     VERSION,
 )
+from .influx import InfluxDB1Client
+from .models import InfluxConfig, InvalidInfluxUrl
+from .views import TourmetryVehiclesView
 
 _LOGGER = logging.getLogger(__name__)
 
 PANEL_DIR = Path(__file__).parent / "frontend" / "dist"
 
 
+@dataclass
+class TourmetryRuntimeData:
+    """Runtime data for a TourMetry config entry."""
+
+    client: InfluxDB1Client
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up TourMetry from a config entry."""
+    try:
+        config = InfluxConfig.from_mapping(entry.data)
+    except InvalidInfluxUrl as err:
+        raise ConfigEntryError(
+            "TourMetry has no InfluxDB configuration. Remove the integration "
+            "entry and add TourMetry again."
+        ) from err
+
+    entry.runtime_data = TourmetryRuntimeData(
+        client=InfluxDB1Client(
+            config,
+            async_get_clientsession(hass, verify_ssl=config.verify_ssl),
+        )
+    )
+
     runtime: dict[str, bool] = hass.data.setdefault(DOMAIN, {})
 
     if not runtime.get(DATA_STATIC_REGISTERED):
@@ -48,6 +77,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             ]
         )
         runtime[DATA_STATIC_REGISTERED] = True
+
+    if not runtime.get(DATA_VIEW_REGISTERED):
+        hass.http.register_view(TourmetryVehiclesView())
+        runtime[DATA_VIEW_REGISTERED] = True
 
     if not runtime.get(DATA_PANEL_REGISTERED):
         await panel_custom.async_register_panel(

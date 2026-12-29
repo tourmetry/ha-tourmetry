@@ -1,4 +1,4 @@
-"""Shared test fixtures and lightweight Home Assistant stubs for M0 tests."""
+"""Shared test fixtures and lightweight Home Assistant stubs."""
 
 from __future__ import annotations
 
@@ -23,6 +23,15 @@ class FakeStaticPathConfig:
         self.cache_headers = cache_headers
 
 
+class HomeAssistantView:
+    """Minimal HomeAssistantView base for API view tests."""
+
+    requires_auth = True
+
+    def json(self, data: Any) -> Any:
+        return data
+
+
 async def async_register_panel(hass: Any, **kwargs: Any) -> None:
     """Record panel registrations instead of touching the frontend."""
     del hass
@@ -37,12 +46,27 @@ def async_remove_panel(
     REMOVED_PANELS.append(frontend_url_path)
 
 
+def async_get_clientsession(hass: Any, verify_ssl: bool = True) -> Any:
+    """Return the fake session attached to the test hass instance."""
+    del verify_ssl
+    return getattr(hass, "session", None)
+
+
+def callback(func: Any) -> Any:
+    """Pass through for the Home Assistant callback decorator."""
+    return func
+
+
 class HomeAssistant:
     """Minimal type placeholder for annotations."""
 
 
 class ConfigEntry:
     """Minimal type placeholder for annotations."""
+
+
+class ConfigEntryError(Exception):
+    """Stand-in for homeassistant.exceptions.ConfigEntryError."""
 
 
 class ConfigFlow:
@@ -54,6 +78,8 @@ class ConfigFlow:
 
     def __init__(self) -> None:
         self._entries: list[Any] = []
+        self.hass: Any = None
+        self.context: dict[str, Any] = {}
 
     def _async_current_entries(self) -> list[Any]:
         return self._entries
@@ -64,8 +90,139 @@ class ConfigFlow:
     def async_create_entry(self, *, title: str, data: dict[str, Any]) -> dict[str, Any]:
         return {"type": "create_entry", "title": title, "data": data}
 
+    def async_show_form(
+        self,
+        *,
+        step_id: str,
+        data_schema: Any = None,
+        errors: dict[str, str] | None = None,
+        description_placeholders: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "type": "form",
+            "step_id": step_id,
+            "data_schema": data_schema,
+            "errors": errors or {},
+            "description_placeholders": description_placeholders or {},
+        }
+
+    def add_suggested_values_to_schema(self, schema: Any, values: Any) -> Any:
+        del values
+        return schema
+
+
+class ConfigSubentryFlow:
+    """Minimal ConfigSubentryFlow base for subentry flow unit tests."""
+
+    def __init__(self) -> None:
+        self.hass: Any = None
+        self._entry: Any = None
+
+    def _get_entry(self) -> Any:
+        return self._entry
+
+    def async_abort(self, *, reason: str) -> dict[str, Any]:
+        return {"type": "abort", "reason": reason}
+
+    def async_create_entry(
+        self,
+        *,
+        title: str,
+        data: dict[str, Any],
+        unique_id: str | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "type": "create_entry",
+            "title": title,
+            "data": data,
+            "unique_id": unique_id,
+        }
+
+    def async_show_form(
+        self,
+        *,
+        step_id: str,
+        data_schema: Any = None,
+        errors: dict[str, str] | None = None,
+        description_placeholders: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "type": "form",
+            "step_id": step_id,
+            "data_schema": data_schema,
+            "errors": errors or {},
+            "description_placeholders": description_placeholders or {},
+        }
+
+    def add_suggested_values_to_schema(self, schema: Any, values: Any) -> Any:
+        del values
+        return schema
+
 
 ConfigFlowResult = dict[str, Any]
+SubentryFlowResult = dict[str, Any]
+
+
+class _Selector:
+    """Minimal selector placeholder accepted by voluptuous schemas."""
+
+    def __init__(self, config: Any = None) -> None:
+        self.config = config
+
+    def __call__(self, value: Any) -> Any:
+        return value
+
+
+class EntitySelectorConfig:
+    def __init__(self, **kwargs: Any) -> None:
+        self.kwargs = kwargs
+
+
+class EntitySelector(_Selector):
+    pass
+
+
+class TextSelectorConfig:
+    def __init__(self, **kwargs: Any) -> None:
+        self.kwargs = kwargs
+
+
+class TextSelector(_Selector):
+    pass
+
+
+class TextSelectorType:
+    PASSWORD = "password"
+
+
+class NumberSelectorConfig:
+    def __init__(self, **kwargs: Any) -> None:
+        self.kwargs = kwargs
+
+
+class NumberSelector(_Selector):
+    pass
+
+
+class NumberSelectorMode:
+    BOX = "box"
+
+
+class SelectSelectorConfig:
+    def __init__(self, **kwargs: Any) -> None:
+        self.kwargs = kwargs
+
+
+class SelectSelector(_Selector):
+    pass
+
+
+class SelectSelectorMode:
+    DROPDOWN = "dropdown"
+
+
+class BooleanSelector(_Selector):
+    pass
 
 
 def _install_home_assistant_stubs() -> None:
@@ -82,23 +239,53 @@ def _install_home_assistant_stubs() -> None:
     http = types.ModuleType("homeassistant.components.http")
     core = types.ModuleType("homeassistant.core")
     config_entries = types.ModuleType("homeassistant.config_entries")
+    exceptions = types.ModuleType("homeassistant.exceptions")
+    helpers = types.ModuleType("homeassistant.helpers")
+    helpers.__path__ = []  # type: ignore[attr-defined]
+    selector_module = types.ModuleType("homeassistant.helpers.selector")
+    aiohttp_client = types.ModuleType("homeassistant.helpers.aiohttp_client")
 
     panel_custom.async_register_panel = async_register_panel
     frontend.async_remove_panel = async_remove_panel
     http.StaticPathConfig = FakeStaticPathConfig
+    http.HomeAssistantView = HomeAssistantView
 
     config_entries.ConfigEntry = ConfigEntry
     config_entries.ConfigFlow = ConfigFlow
     config_entries.ConfigFlowResult = ConfigFlowResult
+    config_entries.ConfigSubentryFlow = ConfigSubentryFlow
+    config_entries.SubentryFlowResult = SubentryFlowResult
+
+    exceptions.ConfigEntryError = ConfigEntryError
 
     core.HomeAssistant = HomeAssistant
+    core.callback = callback
+
+    selector_module.BooleanSelector = BooleanSelector
+    selector_module.EntitySelector = EntitySelector
+    selector_module.EntitySelectorConfig = EntitySelectorConfig
+    selector_module.NumberSelector = NumberSelector
+    selector_module.NumberSelectorConfig = NumberSelectorConfig
+    selector_module.NumberSelectorMode = NumberSelectorMode
+    selector_module.SelectSelector = SelectSelector
+    selector_module.SelectSelectorConfig = SelectSelectorConfig
+    selector_module.SelectSelectorMode = SelectSelectorMode
+    selector_module.TextSelector = TextSelector
+    selector_module.TextSelectorConfig = TextSelectorConfig
+    selector_module.TextSelectorType = TextSelectorType
+
+    aiohttp_client.async_get_clientsession = async_get_clientsession
 
     components.panel_custom = panel_custom
     components.frontend = frontend
     components.http = http
+    helpers.selector = selector_module
+    helpers.aiohttp_client = aiohttp_client
     ha.components = components
     ha.core = core
     ha.config_entries = config_entries
+    ha.exceptions = exceptions
+    ha.helpers = helpers
 
     sys.modules["homeassistant"] = ha
     sys.modules["homeassistant.components"] = components
@@ -107,6 +294,10 @@ def _install_home_assistant_stubs() -> None:
     sys.modules["homeassistant.components.http"] = http
     sys.modules["homeassistant.core"] = core
     sys.modules["homeassistant.config_entries"] = config_entries
+    sys.modules["homeassistant.exceptions"] = exceptions
+    sys.modules["homeassistant.helpers"] = helpers
+    sys.modules["homeassistant.helpers.selector"] = selector_module
+    sys.modules["homeassistant.helpers.aiohttp_client"] = aiohttp_client
 
 
 _install_home_assistant_stubs()

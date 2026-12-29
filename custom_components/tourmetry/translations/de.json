@@ -2,12 +2,94 @@
   "config": {
     "step": {
       "user": {
-        "title": "TourMetry",
-        "description": "Füge TourMetry zu Home Assistant hinzu. InfluxDB- und Fahrzeugkonfiguration folgen im nächsten Meilenstein."
+        "title": "InfluxDB verbinden",
+        "description": "Verbinde TourMetry mit deiner InfluxDB-1.x-Datenbank. Verwende möglichst einen nur lesenden Benutzer.",
+        "data": {
+          "url": "InfluxDB-URL",
+          "database": "Datenbank",
+          "username": "Benutzername (optional)",
+          "password": "Passwort (optional)",
+          "verify_ssl": "SSL-Zertifikat prüfen"
+        },
+        "data_description": {
+          "url": "Basis-URL mit http:// oder https://, zum Beispiel http://homeassistant.local:8086",
+          "database": "InfluxDB-Datenbank, in die die Home-Assistant-InfluxDB-Integration schreibt.",
+          "username": "Leer lassen, wenn in InfluxDB keine Authentifizierung aktiv ist.",
+          "password": "Passwort des nur lesenden InfluxDB-Benutzers.",
+          "verify_ssl": "Nur bei einer lokalen HTTPS-Instanz mit selbstsigniertem Zertifikat deaktivieren."
+        }
       }
+    },
+    "error": {
+      "cannot_connect": "Verbindung zu InfluxDB fehlgeschlagen.",
+      "database_not_found": "Die Datenbank existiert nicht.",
+      "invalid_auth": "InfluxDB hat Benutzername oder Passwort abgelehnt.",
+      "invalid_url": "Gib eine gültige http://- oder https://-URL ohne Zugangsdaten ein.",
+      "unknown": "Unerwarteter Fehler beim Verbinden mit InfluxDB."
     },
     "abort": {
       "single_instance_allowed": "TourMetry ist bereits eingerichtet. Es wird nur eine Instanz benötigt."
+    }
+  },
+  "config_subentries": {
+    "vehicle": {
+      "entry_type": "Fahrzeug",
+      "initiate_flow": {
+        "user": "Fahrzeug hinzufügen"
+      },
+      "step": {
+        "user": {
+          "title": "Fahrzeug hinzufügen",
+          "description": "Wähle die Home-Assistant-Entitäten des Fahrzeugs. TourMetry sucht die passenden InfluxDB-Messreihen und zeigt vor dem Speichern eine Vorschau.",
+          "data": {
+            "name": "Fahrzeugname",
+            "vehicle_type": "Fahrzeugtyp",
+            "tracker_entity_id": "Standort-Tracker",
+            "odometer_entity_id": "Kilometerstand (optional)",
+            "battery_level_entity_id": "Akkustand (optional)",
+            "fuel_level_entity_id": "Tankfüllung (optional)",
+            "usable_battery_kwh": "Nutzbare Akkukapazität in kWh (optional)",
+            "tank_capacity_l": "Tankvolumen in Litern (optional)"
+          },
+          "data_description": {
+            "name": "Anzeigename, zum Beispiel der Spitzname des Fahrzeugs.",
+            "vehicle_type": "Elektroauto, Verbrenner oder Plug-in-Hybrid.",
+            "tracker_entity_id": "Der Device Tracker, dessen Verlauf in InfluxDB gespeichert wird. Pflichtfeld.",
+            "odometer_entity_id": "Sensor für die Gesamtstrecke, wird bevorzugt als Fahrtdistanz genutzt.",
+            "battery_level_entity_id": "Ladezustandssensor für EV oder PHEV.",
+            "fuel_level_entity_id": "Tankfüllungssensor für Verbrenner oder PHEV.",
+            "usable_battery_kwh": "Erforderlich, um den Verbrauch aus dem Akkustand zu schätzen. Es gibt keinen Standardwert.",
+            "tank_capacity_l": "Erforderlich, um den Verbrauch aus der Tankfüllung zu schätzen. Es gibt keinen Standardwert."
+          }
+        },
+        "confirm": {
+          "title": "Fahrzeug bestätigen",
+          "description": "Prüfe die gefundenen InfluxDB-Zuordnungen für {name}. Messreihen, Felder und die neuesten Messpunkte stehen unten.\n\n{summary}"
+        }
+      },
+      "error": {
+        "cannot_connect": "Verbindung zu InfluxDB fehlgeschlagen.",
+        "database_not_found": "Die konfigurierte InfluxDB-Datenbank existiert nicht.",
+        "invalid_auth": "InfluxDB hat die konfigurierten Zugangsdaten abgelehnt.",
+        "invalid_entity": "Wähle eine Entität aus dem erwarteten Bereich.",
+        "invalid_influx_config": "Die InfluxDB-Konfiguration ist unvollständig. Entferne TourMetry und richte es erneut ein.",
+        "invalid_name": "Gib einen Fahrzeugnamen ein.",
+        "invalid_vehicle_type": "Wähle einen gültigen Fahrzeugtyp.",
+        "mapping_not_found": "Für diese Entität wurde keine passende InfluxDB-Messreihe mit passenden Feldern gefunden.",
+        "unknown": "Unerwarteter Fehler beim Lesen aus InfluxDB."
+      },
+      "abort": {
+        "already_configured": "Ein Fahrzeug mit diesem Tracker ist bereits eingerichtet."
+      }
+    }
+  },
+  "selector": {
+    "vehicle_type": {
+      "options": {
+        "ev": "Elektroauto (EV)",
+        "ice": "Verbrenner (ICE)",
+        "phev": "Plug-in-Hybrid (PHEV)"
+      }
     }
   }
 }

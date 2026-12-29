@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-29
+
+### Added
+
+- Read-only InfluxDB 1.x client with async InfluxQL queries, connection validation and error handling
+- InfluxDB config flow (URL, database, credentials, SSL verification) with connection test
+- Vehicle subentry flow for EV, ICE and PHEV profiles with optional manual battery/tank capacities
+- Automatic entity-to-measurement discovery for tracker, odometer, battery level and fuel level
+- Mapping preview with the latest InfluxDB samples before saving a vehicle
+- Authenticated `/api/tourmetry/vehicles` API endpoint without credentials
+- Panel now lists configured vehicles and reflects the M1 data connection
+- Real Home Assistant integration tests (`tests_ha`) and a dedicated CI job
+
+### Changed
+
+- Upgrading from 0.0.x requires removing the old TourMetry config entry and adding it again, because the config entry now stores the InfluxDB connection.
+
 ## [0.0.3] - 2026-12-29
 
 ### Fixed

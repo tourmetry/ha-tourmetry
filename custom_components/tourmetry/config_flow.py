@@ -2,11 +2,182 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+import voluptuous as vol
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    ConfigSubentryFlow,
+    SubentryFlowResult,
+)
+from homeassistant.core import callback
+from homeassistant.helpers import selector
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import BRAND_NAME, DOMAIN
+from .const import (
+    BRAND_NAME,
+    CONF_BATTERY_LEVEL_ENTITY_ID,
+    CONF_DATABASE,
+    CONF_ENTITY_BINDINGS,
+    CONF_FUEL_LEVEL_ENTITY_ID,
+    CONF_NAME,
+    CONF_ODOMETER_ENTITY_ID,
+    CONF_PASSWORD,
+    CONF_TANK_CAPACITY_L,
+    CONF_TRACKER_ENTITY_ID,
+    CONF_URL,
+    CONF_USABLE_BATTERY_KWH,
+    CONF_USERNAME,
+    CONF_VEHICLE_TYPE,
+    CONF_VERIFY_SSL,
+    DEFAULT_DATABASE,
+    DEFAULT_VERIFY_SSL,
+    DOMAIN,
+    ROLE_ENTITY_KEYS,
+    ROLE_TRACKER,
+    SUBENTRY_TYPE_VEHICLE,
+    VEHICLE_TYPE_EV,
+    VEHICLE_TYPES,
+)
+from .influx import (
+    InfluxAuthError,
+    InfluxConnectionError,
+    InfluxDatabaseError,
+    InfluxDB1Client,
+    InfluxError,
+)
+from .models import EntityBinding, InfluxConfig, InvalidInfluxUrl, RolePreview
+from .vehicle_setup import (
+    VehicleSetupError,
+    async_preview_vehicle,
+    format_preview_summary,
+)
+
+
+def _influx_schema() -> vol.Schema:
+    """Return the schema for the InfluxDB connection step."""
+    return vol.Schema(
+        {
+            vol.Required(CONF_URL): selector.TextSelector(),
+            vol.Required(
+                CONF_DATABASE, default=DEFAULT_DATABASE
+            ): selector.TextSelector(),
+            vol.Optional(CONF_USERNAME): selector.TextSelector(),
+            vol.Optional(CONF_PASSWORD): selector.TextSelector(
+                selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+            ),
+            vol.Optional(
+                CONF_VERIFY_SSL, default=DEFAULT_VERIFY_SSL
+            ): selector.BooleanSelector(),
+        }
+    )
+
+
+def _capacity_selector(minimum: float, maximum: float) -> vol.All:
+    """Return a numeric selector for a vehicle capacity."""
+    return vol.All(
+        selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=minimum,
+                max=maximum,
+                step=0.1,
+                mode=selector.NumberSelectorMode.BOX,
+            )
+        ),
+        vol.Coerce(float),
+    )
+
+
+def _vehicle_schema() -> vol.Schema:
+    """Return the schema for adding or editing a vehicle."""
+    sensor_selector = selector.EntitySelector(
+        selector.EntitySelectorConfig(domain="sensor")
+    )
+    return vol.Schema(
+        {
+            vol.Required(CONF_NAME): selector.TextSelector(),
+            vol.Required(
+                CONF_VEHICLE_TYPE, default=VEHICLE_TYPE_EV
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=list(VEHICLE_TYPES),
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                    translation_key="vehicle_type",
+                )
+            ),
+            vol.Required(CONF_TRACKER_ENTITY_ID): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="device_tracker")
+            ),
+            vol.Optional(CONF_ODOMETER_ENTITY_ID): sensor_selector,
+            vol.Optional(CONF_BATTERY_LEVEL_ENTITY_ID): sensor_selector,
+            vol.Optional(CONF_FUEL_LEVEL_ENTITY_ID): sensor_selector,
+            vol.Optional(CONF_USABLE_BATTERY_KWH): _capacity_selector(0.1, 1000),
+            vol.Optional(CONF_TANK_CAPACITY_L): _capacity_selector(1, 2000),
+        }
+    )
+
+
+def _clean_vehicle_input(user_input: dict[str, Any]) -> dict[str, Any]:
+    """Normalize vehicle form input before validating and storing it."""
+    data: dict[str, Any] = {
+        CONF_VEHICLE_TYPE: str(user_input.get(CONF_VEHICLE_TYPE) or VEHICLE_TYPE_EV)
+    }
+    for conf_key in ROLE_ENTITY_KEYS.values():
+        entity_id = str(user_input.get(conf_key) or "").strip()
+        if entity_id:
+            data[conf_key] = entity_id
+
+    for conf_key in (CONF_USABLE_BATTERY_KWH, CONF_TANK_CAPACITY_L):
+        raw_value = user_input.get(conf_key)
+        if raw_value not in (None, ""):
+            data[conf_key] = float(raw_value)
+
+    return data
+
+
+def _collect_unit_hints(
+    hass: Any, requested_entities: dict[str, Any]
+) -> dict[str, str | None]:
+    """Collect HA unit_of_measurement hints for selected sensor entities."""
+    hints: dict[str, str | None] = {}
+    states = getattr(hass, "states", None)
+    if states is None:
+        return hints
+
+    for conf_key in ROLE_ENTITY_KEYS.values():
+        if conf_key == CONF_TRACKER_ENTITY_ID:
+            continue
+        entity_id = requested_entities.get(conf_key)
+        if not entity_id:
+            continue
+        state = states.get(str(entity_id))
+        if state is None:
+            continue
+        unit = state.attributes.get("unit_of_measurement")
+        hints[str(entity_id)] = str(unit) if unit else None
+    return hints
+
+
+@dataclass
+class _PendingVehicle:
+    """Vehicle data waiting for the confirmation step."""
+
+    name: str
+    data: dict[str, Any]
+    bindings: dict[str, EntityBinding]
+    previews: dict[str, RolePreview]
+
+    def as_subentry_data(self) -> dict[str, Any]:
+        """Return the JSON-serializable data stored in the subentry."""
+        return {
+            **self.data,
+            CONF_ENTITY_BINDINGS: {
+                role: binding.as_dict() for role, binding in self.bindings.items()
+            },
+        }
 
 
 class TourmetryConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -14,13 +185,164 @@ class TourmetryConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
+    @classmethod
+    @callback
+    def async_get_supported_subentry_types(
+        cls, config_entry: ConfigEntry
+    ) -> dict[str, type[ConfigSubentryFlow]]:
+        """Return subentry types supported by TourMetry."""
+        del config_entry
+        return {SUBENTRY_TYPE_VEHICLE: VehicleSubentryFlow}
+
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Create the single TourMetry instance."""
-        del user_input
-
+        """Configure the InfluxDB connection."""
         if self._async_current_entries():
             return self.async_abort(reason="single_instance_allowed")
 
-        return self.async_create_entry(title=BRAND_NAME, data={})
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            try:
+                config = InfluxConfig.from_mapping(user_input)
+            except InvalidInfluxUrl:
+                errors[CONF_URL] = "invalid_url"
+            else:
+                client = InfluxDB1Client(
+                    config,
+                    async_get_clientsession(self.hass, verify_ssl=config.verify_ssl),
+                )
+                try:
+                    await client.async_validate_connection()
+                except InfluxAuthError:
+                    errors["base"] = "invalid_auth"
+                except InfluxDatabaseError:
+                    errors[CONF_DATABASE] = "database_not_found"
+                except InfluxConnectionError:
+                    errors["base"] = "cannot_connect"
+                except InfluxError:
+                    errors["base"] = "unknown"
+                else:
+                    return self.async_create_entry(
+                        title=BRAND_NAME,
+                        data=config.as_dict(),
+                    )
+
+        schema = _influx_schema()
+        if user_input is not None:
+            schema = self.add_suggested_values_to_schema(schema, user_input)
+
+        return self.async_show_form(
+            step_id="user",
+            data_schema=schema,
+            errors=errors,
+        )
+
+
+class VehicleSubentryFlow(ConfigSubentryFlow):
+    """Add and configure a vehicle below the TourMetry config entry."""
+
+    _pending: _PendingVehicle | None = None
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Collect vehicle details and selected entities, then preview them."""
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            name = str(user_input.get(CONF_NAME) or "").strip()
+            data = _clean_vehicle_input(user_input)
+
+            if not name:
+                errors[CONF_NAME] = "invalid_name"
+            if data[CONF_VEHICLE_TYPE] not in VEHICLE_TYPES:
+                errors[CONF_VEHICLE_TYPE] = "invalid_vehicle_type"
+
+            for role, conf_key in ROLE_ENTITY_KEYS.items():
+                entity_id = data.get(conf_key)
+                if not entity_id:
+                    continue
+                expected_domain = "device_tracker" if role == ROLE_TRACKER else "sensor"
+                if not str(entity_id).startswith(f"{expected_domain}."):
+                    errors[conf_key] = "invalid_entity"
+
+            if not errors:
+                entry = self._get_entry()
+                try:
+                    influx_config = InfluxConfig.from_mapping(entry.data)
+                    client = InfluxDB1Client(
+                        influx_config,
+                        async_get_clientsession(
+                            self.hass, verify_ssl=influx_config.verify_ssl
+                        ),
+                    )
+                    unit_hints = _collect_unit_hints(self.hass, data)
+                    bindings, previews = await async_preview_vehicle(
+                        client, data, unit_hints
+                    )
+                except VehicleSetupError as err:
+                    errors[ROLE_ENTITY_KEYS[err.role]] = "mapping_not_found"
+                except InvalidInfluxUrl:
+                    errors["base"] = "invalid_influx_config"
+                except InfluxAuthError:
+                    errors["base"] = "invalid_auth"
+                except InfluxDatabaseError:
+                    errors["base"] = "database_not_found"
+                except InfluxConnectionError:
+                    errors["base"] = "cannot_connect"
+                except InfluxError:
+                    errors["base"] = "unknown"
+                else:
+                    self._pending = _PendingVehicle(
+                        name=name,
+                        data=data,
+                        bindings=bindings,
+                        previews=previews,
+                    )
+                    return await self.async_step_confirm()
+
+        schema = _vehicle_schema()
+        if user_input is not None:
+            schema = self.add_suggested_values_to_schema(schema, user_input)
+
+        return self.async_show_form(
+            step_id="user",
+            data_schema=schema,
+            errors=errors,
+        )
+
+    async def async_step_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Show the discovered InfluxDB mappings and save on confirmation."""
+        if self._pending is None:
+            return await self.async_step_user()
+
+        if user_input is not None:
+            entry = self._get_entry()
+            tracker_binding = self._pending.bindings[ROLE_TRACKER]
+            for existing in entry.get_subentries_of_type(SUBENTRY_TYPE_VEHICLE):
+                if existing.unique_id == tracker_binding.entity_id:
+                    return self.async_abort(reason="already_configured")
+
+            return self.async_create_entry(
+                title=self._pending.name,
+                data=self._pending.as_subentry_data(),
+                unique_id=tracker_binding.entity_id,
+            )
+
+        hass_config = getattr(self.hass, "config", None)
+        language = str(getattr(hass_config, "language", "en") or "en")
+        summary = format_preview_summary(
+            self._pending.bindings, self._pending.previews, language
+        )
+        return self.async_show_form(
+            step_id="confirm",
+            data_schema=vol.Schema({}),
+            description_placeholders={
+                "name": self._pending.name,
+                "summary": summary,
+            },
+        )

@@ -24,8 +24,23 @@
         locale: { language: "de" },
         user: { name: "René" },
         config: { version: "2026.12.4" },
+        callApi: async () => ({
+          vehicles: [
+            {
+              id: "preview",
+              name: "ZIG-LO 10 E",
+              vehicle_type: "ev",
+              usable_battery_kwh: 90,
+              roles: {
+                tracker: { entity_id: "device_tracker.car" },
+                odometer: { entity_id: "sensor.car_odometer" },
+                battery_level: { entity_id: "sensor.car_soc" },
+              },
+            },
+          ],
+        }),
       };
-      panel.panel = { config: { version: "0.0.1" } };
+      panel.panel = { config: { version: "0.1.0" } };
     </script>
   </body>
 </html>

@@ -1,4 +1,11 @@
-import { LitElement, css, html, nothing, svg } from "lit";
+import {
+  LitElement,
+  css,
+  html,
+  nothing,
+  svg,
+  type PropertyValues,
+} from "lit";
 
 interface TourmetryPanelConfig {
   version?: string;
@@ -16,6 +23,25 @@ interface TourmetryHass {
   locale?: { language?: string };
   user?: { name?: string };
   config?: { version?: string };
+  callApi?: <T>(method: string, path: string) => Promise<T>;
+}
+
+interface VehicleRoleSummary {
+  entity_id?: string;
+  measurement?: string;
+}
+
+interface VehicleSummary {
+  id: string;
+  name: string;
+  vehicle_type?: string;
+  usable_battery_kwh?: number | null;
+  tank_capacity_l?: number | null;
+  roles?: Record<string, VehicleRoleSummary>;
+}
+
+interface VehiclesResponse {
+  vehicles?: VehicleSummary[];
 }
 
 type Language = "de" | "en";
@@ -36,6 +62,10 @@ interface Copy {
   builtItems: string[];
   nextTitle: string;
   milestones: Milestone[];
+  vehiclesTitle: string;
+  vehiclesEmpty: string;
+  mappedEntities: (count: number) => string;
+  vehicleTypes: Record<string, string>;
   systemTitle: string;
   labels: {
     version: string;
@@ -50,30 +80,25 @@ interface Copy {
 }
 
 const REPOSITORY_URL = "https://github.com/tourmetry/ha-tourmetry";
-const DEFAULT_VERSION = "0.0.1";
+const DEFAULT_VERSION = "0.1.0";
 
 const COPY: Record<Language, Copy> = {
   de: {
     menuLabel: "Menü öffnen",
-    eyebrow: "Home Assistant Integration · Meilenstein 0",
+    eyebrow: "Home Assistant Integration · Meilenstein 1",
     heroTitle: "Deine Fahrten. Klar auf der Karte.",
     heroLead:
       "TourMetry macht aus deinem Fahrtenverlauf in InfluxDB ein verständliches Fahrtenbuch: Strecke, Dauer, Distanz und Verbrauch – direkt in Home Assistant.",
-    statusPill: "Grundgerüst aktiv",
+    statusPill: "Datenanbindung aktiv",
     builtTitle: "Was schon steht",
     builtItems: [
       "Integration und Sidebar-Panel in Home Assistant",
-      "HACS-Grundgerüst und MIT-Lizenz",
-      "Automatische Prüfungen für Code, Panel und Integration",
-      "Vorbereitet für Deutsch, Englisch und mehrere Fahrzeuge",
+      "InfluxDB 1.x lesend angebunden, inklusive Schema-Erkennung",
+      "Fahrzeugprofile mit Entitätenzuordnung und Datenvorschau",
+      "HACS, Branding und automatische Prüfungen",
     ],
     nextTitle: "Wie es weitergeht",
     milestones: [
-      {
-        id: "M1",
-        title: "Daten anbinden",
-        text: "InfluxDB 1.x lesend verbinden, Fahrzeug anlegen und Entitäten zuordnen.",
-      },
       {
         id: "M2",
         title: "Fahrten erkennen",
@@ -84,7 +109,22 @@ const COPY: Record<Language, Copy> = {
         title: "Karte & Matching",
         text: "Strecken auf einer OSM-Karte zeigen und optional auf Straßen matchen.",
       },
+      {
+        id: "M4",
+        title: "Feinschliff & Beta",
+        text: "Dokumentation, Qualitätsprüfung und öffentliche Beta-Vorbereitung.",
+      },
     ],
+    vehiclesTitle: "Fahrzeuge",
+    vehiclesEmpty:
+      "Noch kein Fahrzeug konfiguriert. Füge es unter Einstellungen → Geräte & Dienste → TourMetry hinzu.",
+    mappedEntities: (count) =>
+      count === 1 ? "1 Entität zugeordnet" : `${count} Entitäten zugeordnet`,
+    vehicleTypes: {
+      ev: "Elektroauto",
+      ice: "Verbrenner",
+      phev: "Plug-in-Hybrid",
+    },
     systemTitle: "System",
     labels: {
       version: "TourMetry",
@@ -94,30 +134,25 @@ const COPY: Record<Language, Copy> = {
     },
     notAvailable: "–",
     repoLink: "Projekt auf GitHub",
-    footer: "M0 · Grundgerüst · Mit Sorgfalt für Home Assistant gebaut",
+    footer: "M1 · Datenanbindung · Mit Sorgfalt für Home Assistant gebaut",
     privacyNote: "Keine Telemetrie. Deine Standortdaten bleiben in deiner Installation.",
   },
   en: {
     menuLabel: "Open menu",
-    eyebrow: "Home Assistant integration · Milestone 0",
+    eyebrow: "Home Assistant integration · Milestone 1",
     heroTitle: "Your trips. Clear on the map.",
     heroLead:
       "TourMetry turns your vehicle history in InfluxDB into a readable trip log: route, duration, distance and consumption — right inside Home Assistant.",
-    statusPill: "Foundation active",
+    statusPill: "Data connection active",
     builtTitle: "Already in place",
     builtItems: [
       "Integration and sidebar panel in Home Assistant",
-      "HACS foundation and MIT license",
-      "Automated checks for code, panel and integration",
-      "Ready for English, German and multiple vehicles",
+      "Read-only InfluxDB 1.x connection with schema discovery",
+      "Vehicle profiles with entity mapping and data preview",
+      "HACS, branding and automated checks",
     ],
     nextTitle: "What comes next",
     milestones: [
-      {
-        id: "M1",
-        title: "Connect data",
-        text: "Connect InfluxDB 1.x read-only, create a vehicle and map entities.",
-      },
       {
         id: "M2",
         title: "Detect trips",
@@ -128,7 +163,22 @@ const COPY: Record<Language, Copy> = {
         title: "Map & matching",
         text: "Show routes on an OSM map and optionally match them to roads.",
       },
+      {
+        id: "M4",
+        title: "Polish & beta",
+        text: "Documentation, quality review and public beta preparation.",
+      },
     ],
+    vehiclesTitle: "Vehicles",
+    vehiclesEmpty:
+      "No vehicle configured yet. Add one under Settings → Devices & services → TourMetry.",
+    mappedEntities: (count) =>
+      count === 1 ? "1 entity mapped" : `${count} entities mapped`,
+    vehicleTypes: {
+      ev: "Electric vehicle",
+      ice: "Combustion vehicle",
+      phev: "Plug-in hybrid",
+    },
     systemTitle: "System",
     labels: {
       version: "TourMetry",
@@ -138,7 +188,7 @@ const COPY: Record<Language, Copy> = {
     },
     notAvailable: "–",
     repoLink: "Project on GitHub",
-    footer: "M0 · foundation · built with care for Home Assistant",
+    footer: "M1 · data connection · built with care for Home Assistant",
     privacyNote: "No telemetry. Your location data stays in your installation.",
   },
 };
@@ -191,16 +241,27 @@ const pulseIcon = svg`
   </svg>
 `;
 
+const carIcon = svg`
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M4 15.5V12l2-5h12l2 5v3.5a1 1 0 0 1-1 1h-1.2a1.8 1.8 0 0 1-3.6 0H9.8a1.8 1.8 0 0 1-3.6 0H5a1 1 0 0 1-1-1Z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"></path>
+    <path d="M6.3 12h11.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"></path>
+  </svg>
+`;
+
 export class TourmetryPanel extends LitElement {
   static properties = {
     hass: { attribute: false },
     narrow: { type: Boolean },
     panel: { attribute: false },
+    vehicles: { state: true },
   };
 
   declare hass?: TourmetryHass;
   declare narrow?: boolean;
   declare panel?: TourmetryPanelInfo;
+  declare vehicles?: VehicleSummary[];
+
+  private _vehiclesRequested = false;
 
   static styles = css`
     :host {
@@ -403,7 +464,7 @@ export class TourmetryPanel extends LitElement {
       box-shadow: var(--ha-card-box-shadow, 0 14px 36px rgba(15, 23, 42, 0.055));
     }
 
-    .system-card {
+    .wide-card {
       grid-column: 1 / -1;
     }
 
@@ -439,6 +500,11 @@ export class TourmetryPanel extends LitElement {
     .card-icon.system-icon {
       background: rgba(127, 127, 127, 0.12);
       color: var(--tm-muted);
+    }
+
+    .card-icon.vehicle-icon {
+      background: var(--tm-teal-soft);
+      color: var(--tm-teal);
     }
 
     .card-icon svg {
@@ -521,6 +587,61 @@ export class TourmetryPanel extends LitElement {
       font-size: 0.9rem;
     }
 
+    .vehicle-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 12px;
+      margin-top: 20px;
+    }
+
+    .vehicle-item {
+      padding: 14px 16px;
+      border: 1px solid var(--tm-border);
+      border-radius: 14px;
+      background: color-mix(
+        in srgb,
+        var(--primary-background-color, #f3f6f8) 55%,
+        transparent
+      );
+    }
+
+    .vehicle-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .vehicle-name {
+      font-size: 0.98rem;
+      font-weight: 750;
+      overflow-wrap: anywhere;
+    }
+
+    .vehicle-tag {
+      display: inline-flex;
+      align-items: center;
+      min-height: 24px;
+      padding: 2px 9px;
+      border: 1px solid rgba(15, 159, 143, 0.24);
+      border-radius: 999px;
+      background: var(--tm-teal-soft);
+      color: var(--primary-text-color, #1f2933);
+      font-size: 0.72rem;
+      font-weight: 700;
+    }
+
+    .vehicle-meta,
+    .empty-state {
+      margin: 8px 0 0;
+      color: var(--tm-muted);
+      font-size: 0.88rem;
+    }
+
+    .empty-state {
+      margin-top: 18px;
+    }
+
     .system-grid {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -585,7 +706,7 @@ export class TourmetryPanel extends LitElement {
         grid-template-columns: minmax(0, 1fr);
       }
 
-      .system-card {
+      .wide-card {
         grid-column: auto;
       }
 
@@ -630,6 +751,89 @@ export class TourmetryPanel extends LitElement {
     return COPY[this.language];
   }
 
+  protected updated(changedProperties: PropertyValues): void {
+    super.updated(changedProperties);
+    if (
+      changedProperties.has("hass") &&
+      this.hass !== undefined &&
+      !this._vehiclesRequested
+    ) {
+      this._vehiclesRequested = true;
+      void this._loadVehicles();
+    }
+  }
+
+  private async _loadVehicles(): Promise<void> {
+    const callApi = this.hass?.callApi;
+    if (typeof callApi !== "function") {
+      this.vehicles = [];
+      return;
+    }
+
+    try {
+      const response = (await callApi.call(
+        this.hass,
+        "GET",
+        "tourmetry/vehicles",
+      )) as VehiclesResponse;
+      this.vehicles = Array.isArray(response?.vehicles)
+        ? response.vehicles
+        : [];
+    } catch {
+      this.vehicles = [];
+    }
+  }
+
+  private _renderVehicles() {
+    const copy = this.copy;
+    const vehicles = this.vehicles ?? [];
+
+    if (vehicles.length === 0) {
+      return html`<p class="empty-state">${copy.vehiclesEmpty}</p>`;
+    }
+
+    return html`
+      <div class="vehicle-list">
+        ${vehicles.map((vehicle) => {
+          const typeLabel =
+            copy.vehicleTypes[vehicle.vehicle_type ?? ""] ??
+            vehicle.vehicle_type ??
+            "";
+          const capacities: string[] = [];
+          if (
+            typeof vehicle.usable_battery_kwh === "number" &&
+            vehicle.usable_battery_kwh > 0
+          ) {
+            capacities.push(`${vehicle.usable_battery_kwh} kWh`);
+          }
+          if (
+            typeof vehicle.tank_capacity_l === "number" &&
+            vehicle.tank_capacity_l > 0
+          ) {
+            capacities.push(`${vehicle.tank_capacity_l} l`);
+          }
+          const roleCount = Object.keys(vehicle.roles ?? {}).length;
+
+          return html`
+            <div class="vehicle-item">
+              <div class="vehicle-head">
+                <span class="vehicle-name">${vehicle.name}</span>
+                ${typeLabel
+                  ? html`<span class="vehicle-tag">${typeLabel}</span>`
+                  : nothing}
+              </div>
+              <p class="vehicle-meta">
+                ${copy.mappedEntities(roleCount)}${capacities.length > 0
+                  ? ` · ${capacities.join(" · ")}`
+                  : ""}
+              </p>
+            </div>
+          `;
+        })}
+      </div>
+    `;
+  }
+
   protected render() {
     const copy = this.copy;
     const version = this.panel?.config?.version ?? DEFAULT_VERSION;
@@ -664,7 +868,7 @@ export class TourmetryPanel extends LitElement {
               <span class="wordmark">Tour<strong>Metry</strong></span>
             </a>
           </div>
-          <span class="stage-pill">M0</span>
+          <span class="stage-pill">M1</span>
         </header>
 
         <main>
@@ -678,7 +882,7 @@ export class TourmetryPanel extends LitElement {
                 ${copy.statusPill}
               </span>
               <span class="chip">Home Assistant</span>
-              <span class="chip">M0 · ${version}</span>
+              <span class="chip">M1 · ${version}</span>
             </div>
           </section>
 
@@ -722,7 +926,17 @@ export class TourmetryPanel extends LitElement {
               </ol>
             </article>
 
-            <article class="card system-card">
+            <article class="card wide-card">
+              <div class="card-heading">
+                <span class="card-icon vehicle-icon" aria-hidden="true">
+                  ${carIcon}
+                </span>
+                <h2>${copy.vehiclesTitle}</h2>
+              </div>
+              ${this._renderVehicles()}
+            </article>
+
+            <article class="card wide-card">
               <div class="card-heading">
                 <span class="card-icon system-icon" aria-hidden="true">
                   ${pulseIcon}

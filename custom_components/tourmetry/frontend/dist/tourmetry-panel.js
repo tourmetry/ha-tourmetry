@@ -511,27 +511,22 @@ Z = globalThis, Q = class extends y {
 };
 Q._$litElement$ = !0, Q.finalized = !0, Z.litElementHydrateSupport?.({ LitElement: Q }), (0, Z.litElementPolyfillSupport)?.({ LitElement: Q }), (Z.litElementVersions ??= []).push("4.2.2");
 // src/tourmetry-panel.ts
-var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.0.1", nt = {
+var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.1.0", nt = {
 	de: {
 		menuLabel: "Menü öffnen",
-		eyebrow: "Home Assistant Integration · Meilenstein 0",
+		eyebrow: "Home Assistant Integration · Meilenstein 1",
 		heroTitle: "Deine Fahrten. Klar auf der Karte.",
 		heroLead: "TourMetry macht aus deinem Fahrtenverlauf in InfluxDB ein verständliches Fahrtenbuch: Strecke, Dauer, Distanz und Verbrauch – direkt in Home Assistant.",
-		statusPill: "Grundgerüst aktiv",
+		statusPill: "Datenanbindung aktiv",
 		builtTitle: "Was schon steht",
 		builtItems: [
 			"Integration und Sidebar-Panel in Home Assistant",
-			"HACS-Grundgerüst und MIT-Lizenz",
-			"Automatische Prüfungen für Code, Panel und Integration",
-			"Vorbereitet für Deutsch, Englisch und mehrere Fahrzeuge"
+			"InfluxDB 1.x lesend angebunden, inklusive Schema-Erkennung",
+			"Fahrzeugprofile mit Entitätenzuordnung und Datenvorschau",
+			"HACS, Branding und automatische Prüfungen"
 		],
 		nextTitle: "Wie es weitergeht",
 		milestones: [
-			{
-				id: "M1",
-				title: "Daten anbinden",
-				text: "InfluxDB 1.x lesend verbinden, Fahrzeug anlegen und Entitäten zuordnen."
-			},
 			{
 				id: "M2",
 				title: "Fahrten erkennen",
@@ -541,8 +536,21 @@ var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.0.1", nt = {
 				id: "M3",
 				title: "Karte & Matching",
 				text: "Strecken auf einer OSM-Karte zeigen und optional auf Straßen matchen."
+			},
+			{
+				id: "M4",
+				title: "Feinschliff & Beta",
+				text: "Dokumentation, Qualitätsprüfung und öffentliche Beta-Vorbereitung."
 			}
 		],
+		vehiclesTitle: "Fahrzeuge",
+		vehiclesEmpty: "Noch kein Fahrzeug konfiguriert. Füge es unter Einstellungen → Geräte & Dienste → TourMetry hinzu.",
+		mappedEntities: (e) => e === 1 ? "1 Entität zugeordnet" : `${e} Entitäten zugeordnet`,
+		vehicleTypes: {
+			ev: "Elektroauto",
+			ice: "Verbrenner",
+			phev: "Plug-in-Hybrid"
+		},
 		systemTitle: "System",
 		labels: {
 			version: "TourMetry",
@@ -552,29 +560,24 @@ var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.0.1", nt = {
 		},
 		notAvailable: "–",
 		repoLink: "Projekt auf GitHub",
-		footer: "M0 · Grundgerüst · Mit Sorgfalt für Home Assistant gebaut",
+		footer: "M1 · Datenanbindung · Mit Sorgfalt für Home Assistant gebaut",
 		privacyNote: "Keine Telemetrie. Deine Standortdaten bleiben in deiner Installation."
 	},
 	en: {
 		menuLabel: "Open menu",
-		eyebrow: "Home Assistant integration · Milestone 0",
+		eyebrow: "Home Assistant integration · Milestone 1",
 		heroTitle: "Your trips. Clear on the map.",
 		heroLead: "TourMetry turns your vehicle history in InfluxDB into a readable trip log: route, duration, distance and consumption — right inside Home Assistant.",
-		statusPill: "Foundation active",
+		statusPill: "Data connection active",
 		builtTitle: "Already in place",
 		builtItems: [
 			"Integration and sidebar panel in Home Assistant",
-			"HACS foundation and MIT license",
-			"Automated checks for code, panel and integration",
-			"Ready for English, German and multiple vehicles"
+			"Read-only InfluxDB 1.x connection with schema discovery",
+			"Vehicle profiles with entity mapping and data preview",
+			"HACS, branding and automated checks"
 		],
 		nextTitle: "What comes next",
 		milestones: [
-			{
-				id: "M1",
-				title: "Connect data",
-				text: "Connect InfluxDB 1.x read-only, create a vehicle and map entities."
-			},
 			{
 				id: "M2",
 				title: "Detect trips",
@@ -584,8 +587,21 @@ var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.0.1", nt = {
 				id: "M3",
 				title: "Map & matching",
 				text: "Show routes on an OSM map and optionally match them to roads."
+			},
+			{
+				id: "M4",
+				title: "Polish & beta",
+				text: "Documentation, quality review and public beta preparation."
 			}
 		],
+		vehiclesTitle: "Vehicles",
+		vehiclesEmpty: "No vehicle configured yet. Add one under Settings → Devices & services → TourMetry.",
+		mappedEntities: (e) => e === 1 ? "1 entity mapped" : `${e} entities mapped`,
+		vehicleTypes: {
+			ev: "Electric vehicle",
+			ice: "Combustion vehicle",
+			phev: "Plug-in hybrid"
+		},
 		systemTitle: "System",
 		labels: {
 			version: "TourMetry",
@@ -595,7 +611,7 @@ var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.0.1", nt = {
 		},
 		notAvailable: "–",
 		repoLink: "Project on GitHub",
-		footer: "M0 · foundation · built with care for Home Assistant",
+		footer: "M1 · data connection · built with care for Home Assistant",
 		privacyNote: "No telemetry. Your location data stays in your installation."
 	}
 }, rt = V`
@@ -636,12 +652,19 @@ var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.0.1", nt = {
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M3 12h4l2.2-6 4.2 12 2.4-6H21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
   </svg>
+`, ct = V`
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M4 15.5V12l2-5h12l2 5v3.5a1 1 0 0 1-1 1h-1.2a1.8 1.8 0 0 1-3.6 0H9.8a1.8 1.8 0 0 1-3.6 0H5a1 1 0 0 1-1-1Z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"></path>
+    <path d="M6.3 12h11.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"></path>
+  </svg>
 `, $ = class extends Q {
 	static properties = {
 		hass: { attribute: !1 },
 		narrow: { type: Boolean },
-		panel: { attribute: !1 }
+		panel: { attribute: !1 },
+		vehicles: { state: !0 }
 	};
+	_vehiclesRequested = !1;
 	static styles = o`
     :host {
       --tm-teal: #0f9f8f;
@@ -843,7 +866,7 @@ var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.0.1", nt = {
       box-shadow: var(--ha-card-box-shadow, 0 14px 36px rgba(15, 23, 42, 0.055));
     }
 
-    .system-card {
+    .wide-card {
       grid-column: 1 / -1;
     }
 
@@ -879,6 +902,11 @@ var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.0.1", nt = {
     .card-icon.system-icon {
       background: rgba(127, 127, 127, 0.12);
       color: var(--tm-muted);
+    }
+
+    .card-icon.vehicle-icon {
+      background: var(--tm-teal-soft);
+      color: var(--tm-teal);
     }
 
     .card-icon svg {
@@ -961,6 +989,61 @@ var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.0.1", nt = {
       font-size: 0.9rem;
     }
 
+    .vehicle-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 12px;
+      margin-top: 20px;
+    }
+
+    .vehicle-item {
+      padding: 14px 16px;
+      border: 1px solid var(--tm-border);
+      border-radius: 14px;
+      background: color-mix(
+        in srgb,
+        var(--primary-background-color, #f3f6f8) 55%,
+        transparent
+      );
+    }
+
+    .vehicle-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .vehicle-name {
+      font-size: 0.98rem;
+      font-weight: 750;
+      overflow-wrap: anywhere;
+    }
+
+    .vehicle-tag {
+      display: inline-flex;
+      align-items: center;
+      min-height: 24px;
+      padding: 2px 9px;
+      border: 1px solid rgba(15, 159, 143, 0.24);
+      border-radius: 999px;
+      background: var(--tm-teal-soft);
+      color: var(--primary-text-color, #1f2933);
+      font-size: 0.72rem;
+      font-weight: 700;
+    }
+
+    .vehicle-meta,
+    .empty-state {
+      margin: 8px 0 0;
+      color: var(--tm-muted);
+      font-size: 0.88rem;
+    }
+
+    .empty-state {
+      margin-top: 18px;
+    }
+
     .system-grid {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1025,7 +1108,7 @@ var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.0.1", nt = {
         grid-template-columns: minmax(0, 1fr);
       }
 
-      .system-card {
+      .wide-card {
         grid-column: auto;
       }
 
@@ -1066,6 +1149,42 @@ var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.0.1", nt = {
 	get copy() {
 		return nt[this.language];
 	}
+	updated(e) {
+		super.updated(e), e.has("hass") && this.hass !== void 0 && !this._vehiclesRequested && (this._vehiclesRequested = !0, this._loadVehicles());
+	}
+	async _loadVehicles() {
+		let e = this.hass?.callApi;
+		if (typeof e != "function") this.vehicles = [];
+		else try {
+			let t = await e.call(this.hass, "GET", "tourmetry/vehicles");
+			this.vehicles = Array.isArray(t?.vehicles) ? t.vehicles : [];
+		} catch {
+			this.vehicles = [];
+		}
+	}
+	_renderVehicles() {
+		let e = this.copy, t = this.vehicles ?? [];
+		return t.length === 0 ? B`<p class="empty-state">${e.vehiclesEmpty}</p>` : B`
+      <div class="vehicle-list">
+        ${t.map((t) => {
+			let n = e.vehicleTypes[t.vehicle_type ?? ""] ?? t.vehicle_type ?? "", r = [];
+			typeof t.usable_battery_kwh == "number" && t.usable_battery_kwh > 0 && r.push(`${t.usable_battery_kwh} kWh`), typeof t.tank_capacity_l == "number" && t.tank_capacity_l > 0 && r.push(`${t.tank_capacity_l} l`);
+			let i = Object.keys(t.roles ?? {}).length;
+			return B`
+            <div class="vehicle-item">
+              <div class="vehicle-head">
+                <span class="vehicle-name">${t.name}</span>
+                ${n ? B`<span class="vehicle-tag">${n}</span>` : U}
+              </div>
+              <p class="vehicle-meta">
+                ${e.mappedEntities(i)}${r.length > 0 ? ` · ${r.join(" · ")}` : ""}
+              </p>
+            </div>
+          `;
+		})}
+      </div>
+    `;
+	}
 	render() {
 		let e = this.copy, t = this.panel?.config?.version ?? tt, n = this.panel?.config?.repository ?? et, r = this.hass?.config?.version ?? e.notAvailable, i = this.hass?.user?.name ?? e.notAvailable;
 		return B`
@@ -1093,7 +1212,7 @@ var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.0.1", nt = {
               <span class="wordmark">Tour<strong>Metry</strong></span>
             </a>
           </div>
-          <span class="stage-pill">M0</span>
+          <span class="stage-pill">M1</span>
         </header>
 
         <main>
@@ -1107,7 +1226,7 @@ var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.0.1", nt = {
                 ${e.statusPill}
               </span>
               <span class="chip">Home Assistant</span>
-              <span class="chip">M0 · ${t}</span>
+              <span class="chip">M1 · ${t}</span>
             </div>
           </section>
 
@@ -1147,7 +1266,17 @@ var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.0.1", nt = {
               </ol>
             </article>
 
-            <article class="card system-card">
+            <article class="card wide-card">
+              <div class="card-heading">
+                <span class="card-icon vehicle-icon" aria-hidden="true">
+                  ${ct}
+                </span>
+                <h2>${e.vehiclesTitle}</h2>
+              </div>
+              ${this._renderVehicles()}
+            </article>
+
+            <article class="card wide-card">
               <div class="card-heading">
                 <span class="card-icon system-icon" aria-hidden="true">
                   ${st}

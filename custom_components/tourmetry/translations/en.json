@@ -2,12 +2,94 @@
   "config": {
     "step": {
       "user": {
-        "title": "TourMetry",
-        "description": "Add TourMetry to Home Assistant. InfluxDB and vehicle configuration follow in the next milestone."
+        "title": "Connect InfluxDB",
+        "description": "Connect TourMetry to your InfluxDB 1.x database. Use a read-only user if possible.",
+        "data": {
+          "url": "InfluxDB URL",
+          "database": "Database",
+          "username": "Username (optional)",
+          "password": "Password (optional)",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "url": "Base URL including http:// or https://, for example http://homeassistant.local:8086",
+          "database": "InfluxDB database written by the Home Assistant InfluxDB integration.",
+          "username": "Leave empty if your InfluxDB has authentication disabled.",
+          "password": "Password of the read-only InfluxDB user.",
+          "verify_ssl": "Disable only for a local HTTPS instance with a self-signed certificate."
+        }
       }
+    },
+    "error": {
+      "cannot_connect": "Could not connect to InfluxDB.",
+      "database_not_found": "The database does not exist.",
+      "invalid_auth": "InfluxDB rejected the username or password.",
+      "invalid_url": "Enter a valid http:// or https:// URL without credentials.",
+      "unknown": "Unexpected error while connecting to InfluxDB."
     },
     "abort": {
       "single_instance_allowed": "TourMetry is already configured. Only one instance is needed."
+    }
+  },
+  "config_subentries": {
+    "vehicle": {
+      "entry_type": "Vehicle",
+      "initiate_flow": {
+        "user": "Add vehicle"
+      },
+      "step": {
+        "user": {
+          "title": "Add vehicle",
+          "description": "Select the vehicle's Home Assistant entities. TourMetry looks up the matching InfluxDB measurements and shows a preview before saving.",
+          "data": {
+            "name": "Vehicle name",
+            "vehicle_type": "Vehicle type",
+            "tracker_entity_id": "Location tracker",
+            "odometer_entity_id": "Odometer (optional)",
+            "battery_level_entity_id": "Battery level (optional)",
+            "fuel_level_entity_id": "Fuel level (optional)",
+            "usable_battery_kwh": "Usable battery capacity in kWh (optional)",
+            "tank_capacity_l": "Tank capacity in litres (optional)"
+          },
+          "data_description": {
+            "name": "Display name, for example the vehicle's nickname.",
+            "vehicle_type": "Electric vehicle, combustion vehicle or plug-in hybrid.",
+            "tracker_entity_id": "The device tracker whose history is stored in InfluxDB. Required.",
+            "odometer_entity_id": "Sensor with total distance, used as the primary trip distance if available.",
+            "battery_level_entity_id": "State of charge sensor for EV or PHEV.",
+            "fuel_level_entity_id": "Fuel level sensor for ICE or PHEV.",
+            "usable_battery_kwh": "Required to estimate consumption from battery percentage. No default is assumed.",
+            "tank_capacity_l": "Required to estimate consumption from fuel percentage. No default is assumed."
+          }
+        },
+        "confirm": {
+          "title": "Confirm vehicle",
+          "description": "Check the InfluxDB mappings found for {name}. Measurements, fields and the latest samples are shown below.\n\n{summary}"
+        }
+      },
+      "error": {
+        "cannot_connect": "Could not connect to InfluxDB.",
+        "database_not_found": "The configured InfluxDB database does not exist.",
+        "invalid_auth": "InfluxDB rejected the configured credentials.",
+        "invalid_entity": "Select an entity of the expected domain.",
+        "invalid_influx_config": "The InfluxDB configuration is incomplete. Remove and re-add TourMetry.",
+        "invalid_name": "Enter a vehicle name.",
+        "invalid_vehicle_type": "Select a valid vehicle type.",
+        "mapping_not_found": "No matching InfluxDB measurement and fields were found for this entity.",
+        "unknown": "Unexpected error while reading InfluxDB."
+      },
+      "abort": {
+        "already_configured": "A vehicle with this tracker is already configured."
+      }
+    }
+  },
+  "selector": {
+    "vehicle_type": {
+      "options": {
+        "ev": "Electric vehicle (EV)",
+        "ice": "Combustion vehicle (ICE)",
+        "phev": "Plug-in hybrid (PHEV)"
+      }
     }
   }
 }

@@ -1,0 +1,6 @@
+# Pinned to the Home Assistant version supported by the test plugin.
+habluetooth==9.0.0
+home-assistant-frontend==20261223.0
+homeassistant==2026.10.4
+pytest==9.0.3
+pytest-homeassistant-custom-component==0.13.375

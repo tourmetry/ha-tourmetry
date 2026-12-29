@@ -24,10 +24,21 @@ npm ci
 
 ## Checks before a pull request
 
+Fast unit tests (no Home Assistant installation needed):
+
 ```bash
+pip install -r requirements_test.txt -r requirements_lint.txt
 ruff check .
 ruff format . --check
 pytest
+```
+
+Real Home Assistant integration tests (Linux, WSL or CI; Python 3.14):
+
+```bash
+python3.14 -m venv .venv-ha
+pip install -r requirements_ha_test.txt
+pytest tests_ha
 ```
 
 ```bash
@@ -37,6 +48,8 @@ npm run build
 ```
 
 Commit the rebuilt `custom_components/tourmetry/frontend/dist/tourmetry-panel.js` whenever frontend source changes. CI verifies that the committed bundle matches the source.
+
+Never use real InfluxDB credentials or real trip data in tests. Mock InfluxDB responses for unit tests and mock the discovery client in Home Assistant integration tests.
 
 ## Commit and branch conventions
 

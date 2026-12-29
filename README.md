@@ -7,18 +7,27 @@
 
 **TourMetry** is a Home Assistant custom integration that turns vehicle location history from InfluxDB into a clear trip log: routes on a map, duration, distance and average consumption for electric, combustion and plug-in hybrid vehicles.
 
-> **Status: M0 – foundation.** The integration skeleton, sidebar panel and CI are in place. InfluxDB connection, trip detection and metrics follow in M1–M3. Do not use this version for production trip logging yet.
+> **Status: M1 – data connection.** TourMetry connects read-only to InfluxDB 1.x and lets you configure vehicles with automatic entity-to-measurement discovery and a data preview. Trip detection and the map follow in M2–M3. Do not use this version for production trip logging yet.
 
-## Planned features
+## Features
+
+**Available now (M1):**
 
 - Sidebar panel for desktop and the Home Assistant Companion App
-- Read-only InfluxDB 1.x integration (2.x/3.x adapters later)
+- Read-only InfluxDB 1.x connection with connection test and schema discovery
 - Multiple vehicles per installation: EV, ICE and PHEV
-- Automatic trip detection from device tracker history
-- MapLibre map with optional road map matching (self-hosted Valhalla/OSRM or an external provider)
-- Distance, total/driving duration and average consumption with transparent data sources
-- Merge adjacent legs into one journey, e.g. when a longer trip includes a charging or refuelling stop
+- Automatic InfluxDB mapping for tracker, odometer, battery level and fuel level
+- Preview of discovered measurements, fields and latest samples before saving a vehicle
+- Optional manual battery/tank capacities (no default capacities are assumed)
 - German and English UI; metric and imperial display units
+
+**Planned:**
+
+- Automatic trip detection and trip list (M2)
+- Distance, total/driving duration and average consumption with transparent data sources (M2)
+- Merge adjacent legs into one journey, e.g. when a longer trip includes a charging or refuelling stop (M2)
+- MapLibre map with optional road map matching (M3)
+- InfluxDB 2.x/3.x adapters and public beta polish (after M3)
 
 ## Installation
 
@@ -35,7 +44,24 @@ Manual installation: copy `custom_components/tourmetry` into your Home Assistant
 
 ## Configuration
 
-M0 only registers the integration and the placeholder panel. InfluxDB credentials, vehicle profiles and entity mappings will be configured through the Home Assistant config flow in M1.
+1. Add **TourMetry** under **Settings → Devices & services → Add integration**.
+2. Enter the InfluxDB 1.x URL (for example `http://homeassistant.local:8086`), database, an optional read-only username/password and whether to verify TLS certificates. TourMetry checks the connection and that the database exists.
+3. Open the TourMetry integration entry and choose **Add vehicle**.
+4. Select the vehicle type, the device tracker and optional sensors for odometer, battery level and fuel level. Usable battery capacity and tank capacity are optional and have no default values.
+5. TourMetry looks up matching measurements by the `entity_id` tag, picks fields containing the expected values and shows the discovered mappings together with the latest samples.
+6. Confirm to save the vehicle. The panel lists configured vehicles.
+
+### InfluxDB requirements
+
+TourMetry expects the standard schema written by the Home Assistant **InfluxDB** integration:
+
+- Device tracker: fields `latitude` and `longitude` (measurement is usually the entity ID)
+- Sensors: numeric field `value`, usually in a measurement named after the unit (`km`, `%`, `L`, …) with the `entity_id` tag set to the entity ID without its domain
+- A read-only InfluxDB user is sufficient; TourMetry never writes to InfluxDB
+
+### Upgrading from 0.0.x
+
+Versions before 0.1.0 did not store any InfluxDB settings. After updating, remove the old TourMetry integration entry under **Settings → Devices & services** and add TourMetry again. The sidebar panel and brand images stay the same.
 
 TourMetry never writes to InfluxDB. All raw trip data stays in your Home Assistant / InfluxDB installation. No telemetry is collected.
 
@@ -71,16 +97,31 @@ ruff format . --check
 pytest
 ```
 
-The M0 tests run without a full Home Assistant installation. CI additionally runs `hassfest` and HACS validation.
+The tests in `tests/` run without a full Home Assistant installation. CI additionally runs `hassfest`, HACS validation and real Home Assistant integration tests.
+
+### Real Home Assistant integration tests
+
+`tests_ha/` runs config and subentry flows against a real Home Assistant core. The test plugin currently targets Home Assistant 2026.10.x and needs Python 3.14:
+
+```bash
+python3.14 -m venv .venv-ha
+# Windows: .venv-ha\Scripts\activate
+# Linux/macOS: source .venv-ha/bin/activate
+pip install -r requirements_ha_test.txt
+pytest tests_ha
+```
+
+On Linux CI this runs unchanged. On Windows the Home Assistant test plugin needs a POSIX environment; WSL or Linux is recommended for `tests_ha`.
 
 ## Repository layout
 
 ```text
-custom_components/tourmetry/   Home Assistant integration (Python, built panel assets, brand images)
+custom_components/tourmetry/   Home Assistant integration (Python, panel assets, brand images)
 frontend/                      Lit + TypeScript + Vite source for the sidebar panel
 docs/assets/                   Brand sources and GitHub avatar/social-preview images
-tests/                         Unit tests for bootstrap, config flow and repository metadata
-.github/workflows/ci.yml       Lint, tests, frontend build, hassfest and HACS validation
+tests/                         Fast unit tests with lightweight Home Assistant stubs
+tests_ha/                      Integration tests against a real Home Assistant core
+.github/workflows/ci.yml       Lint, unit tests, HA tests, frontend, hassfest, HACS validation
 hacs.json                      HACS metadata
 ```
 
