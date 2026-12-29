@@ -7,6 +7,8 @@ import struct
 from pathlib import Path
 from typing import Any
 
+from PIL import Image, ImageChops, ImageStat
+
 from custom_components.tourmetry.const import BRAND_NAME, DOMAIN, VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -93,6 +95,32 @@ def test_brand_assets_have_required_dimensions() -> None:
         header = path.read_bytes()[:24]
         assert header[:8] == b"\x89PNG\r\n\x1a\n"
         assert struct.unpack(">II", header[16:24]) == expected_size
+
+
+def test_small_brand_variants_match_half_scale() -> None:
+    brand_dir = INTEGRATION_DIR / "brand"
+    pairs = {
+        "icon.png": "icon@2x.png",
+        "logo.png": "logo@2x.png",
+        "dark_logo.png": "dark_logo@2x.png",
+    }
+
+    for small_name, large_name in pairs.items():
+        with (
+            Image.open(brand_dir / small_name) as small_file,
+            Image.open(brand_dir / large_name) as large_file,
+        ):
+            small = small_file.convert("RGBA")
+            expected = large_file.convert("RGBA").resize(
+                small.size, Image.Resampling.LANCZOS
+            )
+
+        difference = ImageChops.difference(small, expected)
+        mean_difference = sum(ImageStat.Stat(difference).mean) / 4
+        assert mean_difference < 12, (
+            f"{small_name} does not match half-scale {large_name} "
+            f"(mean difference {mean_difference:.1f})"
+        )
 
 
 def test_github_brand_preview_assets_have_required_dimensions() -> None:

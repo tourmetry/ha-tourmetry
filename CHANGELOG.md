@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.0.3] - 2026-12-29
+
+### Fixed
+
+- Re-rendered `icon.png`, `logo.png` and `dark_logo.png` at 1× resolution instead of accidentally shipping a cropped top-left corner
+- Added image-content tests that compare every 1× brand image against its downscaled `@2x` counterpart
+
 ## [0.0.2] - 2026-12-29
 
 ### Added
