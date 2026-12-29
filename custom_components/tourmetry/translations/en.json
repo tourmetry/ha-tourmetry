@@ -12,7 +12,7 @@
           "verify_ssl": "Verify SSL certificate"
         },
         "data_description": {
-          "url": "Base URL including http:// or https://, for example http://homeassistant.local:8086",
+          "url": "Base address including scheme and port, for example homeassistant.local:8086",
           "database": "InfluxDB database written by the Home Assistant InfluxDB integration.",
           "username": "Leave empty if your InfluxDB has authentication disabled.",
           "password": "Password of the read-only InfluxDB user.",
@@ -24,7 +24,7 @@
       "cannot_connect": "Could not connect to InfluxDB.",
       "database_not_found": "The database does not exist.",
       "invalid_auth": "InfluxDB rejected the username or password.",
-      "invalid_url": "Enter a valid http:// or https:// URL without credentials.",
+      "invalid_url": "Enter a valid InfluxDB base URL without credentials.",
       "unknown": "Unexpected error while connecting to InfluxDB."
     },
     "abort": {

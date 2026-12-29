@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-29
+
+### Fixed
+
+- Removed URL literals from translation strings so hassfest accepts the InfluxDB config flow translations
+
 ## [0.1.0] - 2026-12-29
 
 ### Added

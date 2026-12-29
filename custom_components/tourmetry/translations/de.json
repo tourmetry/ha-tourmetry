@@ -12,7 +12,7 @@
           "verify_ssl": "SSL-Zertifikat prüfen"
         },
         "data_description": {
-          "url": "Basis-URL mit http:// oder https://, zum Beispiel http://homeassistant.local:8086",
+          "url": "Basis-Adresse mit Schema und Port, zum Beispiel homeassistant.local:8086",
           "database": "InfluxDB-Datenbank, in die die Home-Assistant-InfluxDB-Integration schreibt.",
           "username": "Leer lassen, wenn in InfluxDB keine Authentifizierung aktiv ist.",
           "password": "Passwort des nur lesenden InfluxDB-Benutzers.",
@@ -24,7 +24,7 @@
       "cannot_connect": "Verbindung zu InfluxDB fehlgeschlagen.",
       "database_not_found": "Die Datenbank existiert nicht.",
       "invalid_auth": "InfluxDB hat Benutzername oder Passwort abgelehnt.",
-      "invalid_url": "Gib eine gültige http://- oder https://-URL ohne Zugangsdaten ein.",
+      "invalid_url": "Gib eine gültige InfluxDB-Basis-URL ohne Zugangsdaten ein.",
       "unknown": "Unerwarteter Fehler beim Verbinden mit InfluxDB."
     },
     "abort": {

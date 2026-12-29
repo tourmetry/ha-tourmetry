@@ -511,7 +511,7 @@ Z = globalThis, Q = class extends y {
 };
 Q._$litElement$ = !0, Q.finalized = !0, Z.litElementHydrateSupport?.({ LitElement: Q }), (0, Z.litElementPolyfillSupport)?.({ LitElement: Q }), (Z.litElementVersions ??= []).push("4.2.2");
 // src/tourmetry-panel.ts
-var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.1.0", nt = {
+var et = "https://github.com/tourmetry/ha-tourmetry", tt = "0.1.1", nt = {
 	de: {
 		menuLabel: "Menü öffnen",
 		eyebrow: "Home Assistant Integration · Meilenstein 1",
