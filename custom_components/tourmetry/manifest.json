@@ -1,0 +1,15 @@
+{
+  "domain": "tourmetry",
+  "name": "TourMetry",
+  "after_dependencies": ["panel_custom"],
+  "codeowners": ["@cebrox"],
+  "config_flow": true,
+  "dependencies": ["http", "frontend"],
+  "documentation": "https://github.com/tourmetry/ha-tourmetry",
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/tourmetry/ha-tourmetry/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.0.1"
+}

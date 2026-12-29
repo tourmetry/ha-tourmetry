@@ -1,0 +1,81 @@
+"""The TourMetry integration."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+from homeassistant.components import panel_custom
+from homeassistant.components.frontend import async_remove_panel
+from homeassistant.components.http import StaticPathConfig
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+
+from .const import (
+    BRAND_NAME,
+    DATA_PANEL_REGISTERED,
+    DATA_STATIC_REGISTERED,
+    DOMAIN,
+    PANEL_ELEMENT,
+    PANEL_ICON,
+    PANEL_MODULE_FILENAME,
+    PANEL_STATIC_URL,
+    PANEL_URL_PATH,
+    PLATFORMS,
+    REPOSITORY_URL,
+    VERSION,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+PANEL_DIR = Path(__file__).parent / "frontend" / "dist"
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Set up TourMetry from a config entry."""
+    runtime: dict[str, bool] = hass.data.setdefault(DOMAIN, {})
+
+    if not runtime.get(DATA_STATIC_REGISTERED):
+        if not PANEL_DIR.is_dir():
+            raise RuntimeError(f"TourMetry frontend assets not found at {PANEL_DIR}")
+        await hass.http.async_register_static_paths(
+            [
+                StaticPathConfig(
+                    PANEL_STATIC_URL,
+                    str(PANEL_DIR),
+                    cache_headers=False,
+                )
+            ]
+        )
+        runtime[DATA_STATIC_REGISTERED] = True
+
+    if not runtime.get(DATA_PANEL_REGISTERED):
+        await panel_custom.async_register_panel(
+            hass,
+            frontend_url_path=PANEL_URL_PATH,
+            webcomponent_name=PANEL_ELEMENT,
+            sidebar_title=BRAND_NAME,
+            sidebar_icon=PANEL_ICON,
+            module_url=f"{PANEL_STATIC_URL}/{PANEL_MODULE_FILENAME}?v={VERSION}",
+            embed_iframe=False,
+            require_admin=False,
+            config={"version": VERSION, "repository": REPOSITORY_URL},
+        )
+        runtime[DATA_PANEL_REGISTERED] = True
+        _LOGGER.debug("TourMetry panel registered at /%s", PANEL_URL_PATH)
+
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Unload a TourMetry config entry."""
+    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if not unload_ok:
+        return False
+
+    runtime: dict[str, bool] | None = hass.data.get(DOMAIN)
+    if runtime and runtime.get(DATA_PANEL_REGISTERED):
+        async_remove_panel(hass, PANEL_URL_PATH, warn_if_unknown=False)
+        runtime[DATA_PANEL_REGISTERED] = False
+
+    return True

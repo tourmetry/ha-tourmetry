@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "TourMetry",
+        "description": "Füge TourMetry zu Home Assistant hinzu. InfluxDB- und Fahrzeugkonfiguration folgen im nächsten Meilenstein."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "TourMetry ist bereits eingerichtet. Es wird nur eine Instanz benötigt."
+    }
+  }
+}
