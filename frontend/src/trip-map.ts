@@ -87,8 +87,14 @@ export class TourmetryTripMap {
   private styleReady = false;
   private fallbackActive = false;
   private styleAttempt = 0;
+  private userInteracted = false;
+  private refitTimer?: number;
   private errorHandler?: (event: unknown) => void;
   private resizeObserver?: ResizeObserver;
+
+  private readonly _markUserInteraction = (): void => {
+    this.userInteracted = true;
+  };
 
   constructor(
     container: HTMLElement,
@@ -116,9 +122,35 @@ export class TourmetryTripMap {
     );
     this._beginStyleLoad();
 
+    container.addEventListener("pointerdown", this._markUserInteraction);
+    container.addEventListener("wheel", this._markUserInteraction, {
+      passive: true,
+    });
+    container.addEventListener("touchstart", this._markUserInteraction, {
+      passive: true,
+    });
+
     if (typeof ResizeObserver !== "undefined") {
       this.resizeObserver = new ResizeObserver(() => {
         this.map.resize();
+        if (
+          this.userInteracted ||
+          !this.styleReady ||
+          !this.data ||
+          this.container.clientWidth === 0 ||
+          this.container.clientHeight === 0
+        ) {
+          return;
+        }
+        if (this.refitTimer !== undefined) {
+          window.clearTimeout(this.refitTimer);
+        }
+        this.refitTimer = window.setTimeout(() => {
+          this.refitTimer = undefined;
+          if (!this.userInteracted && this.styleReady && this.data) {
+            this._fitData();
+          }
+        }, 160);
       });
       this.resizeObserver.observe(container);
     }
@@ -238,8 +270,9 @@ export class TourmetryTripMap {
 
   setData(data: TripMapData | undefined): void {
     this.data = data;
+    this.userInteracted = false;
     if (this.styleReady) {
-      this._applyData(false);
+      this._applyData(true);
     }
   }
 
@@ -330,6 +363,12 @@ export class TourmetryTripMap {
   }
 
   private _fitData(): void {
+    if (
+      this.container.clientWidth === 0 ||
+      this.container.clientHeight === 0
+    ) {
+      return;
+    }
     const coordinates: [number, number][] = [];
     for (const line of this.data?.lines ?? []) {
       coordinates.push(...line.coordinates);
@@ -359,17 +398,22 @@ export class TourmetryTripMap {
     if (minLon === maxLon && minLat === maxLat) {
       this.map.easeTo({
         center: [minLon, minLat],
-        zoom: 14,
-        duration: 450,
+        zoom: 15,
+        duration: 400,
       });
       return;
     }
+    const compact = this.container.clientWidth < 560;
     this.map.fitBounds(
       [
         [minLon, minLat],
         [maxLon, maxLat],
       ],
-      { padding: 44, maxZoom: 15, duration: 450 },
+      {
+        padding: compact ? 28 : 48,
+        maxZoom: 16,
+        duration: 400,
+      },
     );
   }
 
@@ -378,6 +422,19 @@ export class TourmetryTripMap {
   }
 
   destroy(): void {
+    if (this.refitTimer !== undefined) {
+      window.clearTimeout(this.refitTimer);
+      this.refitTimer = undefined;
+    }
+    this.container.removeEventListener(
+      "pointerdown",
+      this._markUserInteraction,
+    );
+    this.container.removeEventListener("wheel", this._markUserInteraction);
+    this.container.removeEventListener(
+      "touchstart",
+      this._markUserInteraction,
+    );
     this._clearMarkers();
     this.resizeObserver?.disconnect();
     this.resizeObserver = undefined;

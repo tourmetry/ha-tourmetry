@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-30
+
+### Changed
+
+- Reworked the panel into a map dashboard: wider page, large sticky map with a scrollable trip list on desktop and map above the list on narrow screens
+- Removed the "Already in place" and "What comes next" milestone cards as well as the panel's live vehicle preview; configured vehicles are now a compact pill switcher in the trips card
+- Added an **Expand map** button that opens the map in a viewport-sized overlay and refits the route
+- The trip shown on the map is now visibly active in the list with a highlight and **Map** badge, independent of whether its details are expanded
+
+### Fixed
+
+- The map now fits the selected route on every journey change and after container resize changes, with responsive padding and maximum zoom, until the user manually pans or zooms
+- Initial map preview and list highlight are synchronized so no unmarked route is shown
+
 ## [0.4.0] - 2026-12-30
 
 ### Added

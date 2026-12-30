@@ -34037,8 +34037,13 @@ var wY = "tourmetry-route", TY = "tourmetry-route-casing", EY = "tourmetry-route
 	styleReady = !1;
 	fallbackActive = !1;
 	styleAttempt = 0;
+	userInteracted = !1;
+	refitTimer;
 	errorHandler;
 	resizeObserver;
+	_markUserInteraction = () => {
+		this.userInteracted = !0;
+	};
 	constructor(e, t, n) {
 		this.container = e, this.settings = t, this.onFallback = n, this.map = new oY({
 			container: e,
@@ -34051,8 +34056,10 @@ var wY = "tourmetry-route", TY = "tourmetry-route-casing", EY = "tourmetry-route
 			},
 			cooperativeGestures: !0,
 			fadeDuration: 180
-		}), this.map.addControl(new cY({ showCompass: !1 }), "top-right"), this._beginStyleLoad(), typeof ResizeObserver < "u" && (this.resizeObserver = new ResizeObserver(() => {
-			this.map.resize();
+		}), this.map.addControl(new cY({ showCompass: !1 }), "top-right"), this._beginStyleLoad(), e.addEventListener("pointerdown", this._markUserInteraction), e.addEventListener("wheel", this._markUserInteraction, { passive: !0 }), e.addEventListener("touchstart", this._markUserInteraction, { passive: !0 }), typeof ResizeObserver < "u" && (this.resizeObserver = new ResizeObserver(() => {
+			this.map.resize(), !this.userInteracted && this.styleReady && this.data && this.container.clientWidth !== 0 && this.container.clientHeight !== 0 && (this.refitTimer !== void 0 && window.clearTimeout(this.refitTimer), this.refitTimer = window.setTimeout(() => {
+				this.refitTimer = void 0, !this.userInteracted && this.styleReady && this.data && this._fitData();
+			}, 160));
 		}), this.resizeObserver.observe(e));
 	}
 	_beginStyleLoad() {
@@ -34111,7 +34118,7 @@ var wY = "tourmetry-route", TY = "tourmetry-route-casing", EY = "tourmetry-route
 		}));
 	}
 	setData(e) {
-		this.data = e, this.styleReady && this._applyData(!1);
+		this.data = e, this.userInteracted = !1, this.styleReady && this._applyData(!0);
 	}
 	_applyData(e) {
 		if (!this.map || !this.styleReady) return;
@@ -34165,31 +34172,38 @@ var wY = "tourmetry-route", TY = "tourmetry-route-casing", EY = "tourmetry-route
 		}).setLngLat([e.longitude, e.latitude]).setDOMContent(t).addTo(this.map);
 	}
 	_fitData() {
+		if (this.container.clientWidth === 0 || this.container.clientHeight === 0) return;
 		let e = [];
 		for (let t of this.data?.lines ?? []) e.push(...t.coordinates);
 		for (let t of this.data?.markers ?? []) e.push([t.longitude, t.latitude]);
 		if (e.length === 0) return;
 		let t = 1e400, n = 1e400, r = -1e400, i = -1e400;
 		for (let [a, o] of e) Number.isFinite(a) && Number.isFinite(o) && (t = Math.min(t, a), r = Math.max(r, a), n = Math.min(n, o), i = Math.max(i, o));
-		Number.isFinite(t) && Number.isFinite(n) && (t === r && n === i ? this.map.easeTo({
-			center: [t, n],
-			zoom: 14,
-			duration: 450
-		}) : this.map.fitBounds([[t, n], [r, i]], {
-			padding: 44,
-			maxZoom: 15,
-			duration: 450
-		}));
+		if (!Number.isFinite(t) || !Number.isFinite(n)) return;
+		if (t === r && n === i) {
+			this.map.easeTo({
+				center: [t, n],
+				zoom: 15,
+				duration: 400
+			});
+			return;
+		}
+		let a = this.container.clientWidth < 560;
+		this.map.fitBounds([[t, n], [r, i]], {
+			padding: a ? 28 : 48,
+			maxZoom: 16,
+			duration: 400
+		});
 	}
 	resize() {
 		this.map.resize();
 	}
 	destroy() {
-		this._clearMarkers(), this.resizeObserver?.disconnect(), this.resizeObserver = void 0, this.map.remove();
+		this.refitTimer !== void 0 && (window.clearTimeout(this.refitTimer), this.refitTimer = void 0), this.container.removeEventListener("pointerdown", this._markUserInteraction), this.container.removeEventListener("wheel", this._markUserInteraction), this.container.removeEventListener("touchstart", this._markUserInteraction), this._clearMarkers(), this.resizeObserver?.disconnect(), this.resizeObserver = void 0, this.map.remove();
 	}
 }, 
 // src/tourmetry-panel.ts
-aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 200, lX = 240, uX = {
+aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.1", sX = 20, cX = 200, lX = 240, uX = {
 	style: "openfreemap_liberty",
 	style_url: "https://tiles.openfreemap.org/styles/liberty",
 	attribution: "OpenFreeMap · © OpenMapTiles · Data from OpenStreetMap",
@@ -34209,7 +34223,7 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
 		heroTitle: "Deine Fahrten. Klar auf der Karte.",
 		heroLead: "TourMetry macht aus deinem Fahrtenverlauf in InfluxDB ein verständliches Fahrtenbuch: Strecke, Dauer, Distanz und Verbrauch – direkt in Home Assistant.",
 		statusPill: "Fahrtenanalyse & Karte aktiv",
-		statusPillError: "Datenvorschau nicht verfügbar",
+		statusPillError: "Fahrten momentan nicht verfügbar",
 		builtTitle: "Was schon steht",
 		builtItems: [
 			"Integration und Sidebar-Panel in Home Assistant",
@@ -34272,6 +34286,10 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
 		mapEmpty: "Noch keine Fahrt zum Anzeigen.",
 		mapFallback: "Kartenhintergrund nicht verfügbar – Route wird ohne Kacheln angezeigt.",
 		mapLegendGps: "GPS-Track",
+		mapExpand: "Karte groß",
+		mapCollapse: "Karte verkleinern",
+		vehicleSelectorLabel: "Fahrzeug auswählen",
+		tripMapBadge: "Karte",
 		tripDistance: "Distanz",
 		tripConsumption: "Verbrauch",
 		tripLegs: (e) => e === 1 ? "1 Etappe" : `${e} Etappen`,
@@ -34330,7 +34348,7 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
 		heroTitle: "Your trips. Clear on the map.",
 		heroLead: "TourMetry turns your vehicle history in InfluxDB into a readable trip log: route, duration, distance and consumption — right inside Home Assistant.",
 		statusPill: "Trip analysis & map active",
-		statusPillError: "Data preview unavailable",
+		statusPillError: "Trips temporarily unavailable",
 		builtTitle: "Already in place",
 		builtItems: [
 			"Integration and sidebar panel in Home Assistant",
@@ -34393,6 +34411,10 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
 		mapEmpty: "No trip to display yet.",
 		mapFallback: "Map background unavailable – showing route without tiles.",
 		mapLegendGps: "GPS track",
+		mapExpand: "Expand map",
+		mapCollapse: "Shrink map",
+		vehicleSelectorLabel: "Select vehicle",
+		tripMapBadge: "Map",
 		tripDistance: "Distance",
 		tripConsumption: "Consumption",
 		tripLegs: (e) => e === 1 ? "1 leg" : `${e} legs`,
@@ -34469,34 +34491,35 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path>
   </svg>
-`, hX = he`
+`;
+he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path>
   </svg>
-`, gX = he`
+`;
+var hX = he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <circle cx="6" cy="18" r="2.2" fill="none" stroke="currentColor" stroke-width="2"></circle>
     <circle cx="18" cy="6" r="2.2" fill="none" stroke="currentColor" stroke-width="2"></circle>
     <path d="M8.2 18H13a3 3 0 0 0 0-6h-2a3 3 0 0 1 0-6h4.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path>
   </svg>
-`, _X = he`
+`, gX = he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M3 12h4l2.2-6 4.2 12 2.4-6H21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
   </svg>
-`, vX = he`
+`;
+he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M4 15.5V12l2-5h12l2 5v3.5a1 1 0 0 1-1 1h-1.2a1.8 1.8 0 0 1-3.6 0H9.8a1.8 1.8 0 0 1-3.6 0H5a1 1 0 0 1-1-1Z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"></path>
     <path d="M6.3 12h11.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"></path>
   </svg>
-`, yX = class extends at {
+`;
+var _X = class extends at {
 	static properties = {
 		hass: { attribute: !1 },
 		narrow: { type: Boolean },
 		panel: { attribute: !1 },
 		vehicles: { state: !0 },
-		_preview: { state: !0 },
-		_previewLoading: { state: !0 },
-		_previewError: { state: !0 },
 		_selectedVehicleId: { state: !0 },
 		_journeys: { state: !0 },
 		_journeysLoading: { state: !0 },
@@ -34518,7 +34541,8 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
 		_mapSettings: { state: !0 },
 		_mapJourney: { state: !0 },
 		_mapLoading: { state: !0 },
-		_mapFallback: { state: !0 }
+		_mapFallback: { state: !0 },
+		_mapExpanded: { state: !0 }
 	};
 	_vehiclesRequested = !1;
 	_mapSettingsRequested = !1;
@@ -34537,6 +34561,7 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
       --tm-blue-soft: rgba(47, 111, 237, 0.12);
       --tm-border: var(--divider-color, rgba(100, 116, 139, 0.22));
       --tm-muted: var(--secondary-text-color, #5b6773);
+      --tm-trips-height: clamp(520px, 68vh, 760px);
       display: block;
       min-height: 100vh;
       color: var(--primary-text-color, #1f2933);
@@ -34563,9 +34588,9 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
     }
 
     .page {
-      width: min(1120px, 100%);
+      width: min(1480px, 100%);
       margin: 0 auto;
-      padding: 20px clamp(18px, 4vw, 40px) 32px;
+      padding: 20px clamp(18px, 3vw, 40px) 32px;
     }
 
     .topbar {
@@ -34649,7 +34674,7 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
     }
 
     .hero {
-      padding: clamp(30px, 5vw, 58px) 0 clamp(26px, 3.5vw, 38px);
+      padding: clamp(20px, 3.2vw, 38px) 0 clamp(18px, 2.4vw, 28px);
     }
 
     .eyebrow {
@@ -35164,9 +35189,19 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
       background: var(--tm-teal-soft);
     }
 
+    .journey-item.active {
+      border-color: color-mix(in srgb, var(--tm-teal) 55%, var(--tm-border));
+      background: color-mix(in srgb, var(--tm-teal-soft) 55%, transparent);
+    }
+
     .journey-item.selected {
       border-color: var(--tm-teal);
       box-shadow: 0 0 0 1px var(--tm-teal);
+    }
+
+    .journey-badge.map-badge {
+      background: var(--tm-teal-soft);
+      color: var(--tm-teal);
     }
 
     .journey-main {
@@ -35542,16 +35577,69 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
       font-variant-numeric: tabular-nums;
     }
 
+    .trips-card-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px 20px;
+    }
+
+    .vehicle-switcher {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .vehicle-pill {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 8px;
+      min-height: 34px;
+      padding: 5px 12px;
+      border: 1px solid var(--tm-border);
+      border-radius: 999px;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+    }
+
+    .vehicle-pill:hover {
+      background: var(--tm-teal-soft);
+    }
+
+    .vehicle-pill.active {
+      border-color: var(--tm-teal);
+      background: var(--tm-teal-soft);
+      box-shadow: 0 0 0 1px var(--tm-teal);
+    }
+
+    .vehicle-pill-name {
+      font-size: 0.86rem;
+      font-weight: 700;
+    }
+
+    .vehicle-pill-type {
+      color: var(--tm-muted);
+      font-size: 0.72rem;
+    }
+
     .trips-layout {
       display: grid;
-      grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-      gap: 18px;
+      grid-template-columns: minmax(360px, 400px) minmax(0, 1fr);
+      gap: 20px;
       align-items: start;
-      margin-top: 20px;
+      margin-top: 18px;
     }
 
     .trips-list-column {
       min-width: 0;
+      max-height: calc(var(--tm-trips-height) + 34px);
+      overflow-y: auto;
+      padding-right: 4px;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
     }
 
     .trips-list-column .trips-panel {
@@ -35571,11 +35659,46 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
 
     .map-frame {
       position: relative;
-      height: clamp(320px, 55vh, 520px);
+      height: var(--tm-trips-height);
       overflow: hidden;
       border: 1px solid var(--tm-border);
       border-radius: 16px;
       background: #e8eef1;
+    }
+
+    .map-frame.expanded {
+      position: fixed;
+      inset: 16px;
+      z-index: 1000;
+      height: auto;
+      border-radius: 20px;
+      box-shadow: 0 24px 64px rgba(15, 23, 42, 0.35);
+    }
+
+    .map-expand-button {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      z-index: 5;
+      min-height: 30px;
+      padding: 4px 10px;
+      border: 1px solid var(--tm-border);
+      border-radius: 10px;
+      background: color-mix(
+        in srgb,
+        var(--card-background-color, #ffffff) 92%,
+        transparent
+      );
+      color: var(--primary-text-color, #1f2933);
+      font: inherit;
+      font-size: 0.76rem;
+      font-weight: 650;
+      cursor: pointer;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.14);
+    }
+
+    .map-expand-button:hover {
+      background: var(--tm-teal-soft);
     }
 
     .map-canvas {
@@ -35605,9 +35728,11 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
     .map-chip {
       position: absolute;
       top: 12px;
-      left: 12px;
+      left: 50%;
       z-index: 3;
       padding: 4px 10px;
+      transform: translateX(-50%);
+      white-space: nowrap;
       border: 1px solid var(--tm-border);
       border-radius: 999px;
       background: var(--card-background-color, #ffffff);
@@ -35813,6 +35938,16 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
         position: static;
         order: -1;
       }
+
+      .trips-list-column {
+        max-height: none;
+        overflow: visible;
+        padding-right: 0;
+      }
+
+      .map-frame {
+        height: clamp(300px, 46vh, 460px);
+      }
     }
 
     @media (max-width: 780px) {
@@ -35820,8 +35955,9 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
         grid-template-columns: minmax(0, 1fr);
       }
 
-      .map-frame {
-        height: 300px;
+      .map-frame.expanded {
+        inset: 0;
+        border-radius: 0;
       }
 
       .wide-card {
@@ -35916,21 +36052,7 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
 	}
 	async _selectVehicle(e) {
 		let t = this._selectedVehicleId !== e;
-		this._selectedVehicleId = e, t && (this._selectedJourneyId = void 0, this._journeyDetail = void 0, this._journeyDetailError = !1, this._journeyActionError = !1, this._journeys = void 0, this._journeysTotal = void 0, this._journeysHasMore = !1, this._journeysLoadingMore = !1, this._lastSync = void 0, this._splitPointLegId = void 0, this._splitPointValue = void 0, this._mapRequestId++, this._mapJourney = void 0, this._mapLoading = !1, this._mapFallback = !1), await Promise.all([this._loadPreview(e), this._loadJourneys(e, !0)]);
-	}
-	async _loadPreview(e) {
-		this._previewLoading = !0, this._previewError = !1;
-		let t = this.hass?.callApi;
-		if (typeof t != "function") this._preview = void 0, this._previewLoading = !1;
-		else try {
-			let n = await t.call(this.hass, "GET", `tourmetry/vehicles/${encodeURIComponent(e)}/preview`);
-			if (this._selectedVehicleId !== e) return;
-			this._preview = n, this._previewError = !!n?.error;
-		} catch {
-			this._selectedVehicleId === e && (this._preview = void 0, this._previewError = !0);
-		} finally {
-			this._selectedVehicleId === e && (this._previewLoading = !1);
-		}
+		this._selectedVehicleId = e, t && (this._selectedJourneyId = void 0, this._journeyDetail = void 0, this._journeyDetailError = !1, this._journeyActionError = !1, this._journeys = void 0, this._journeysTotal = void 0, this._journeysHasMore = !1, this._journeysLoadingMore = !1, this._lastSync = void 0, this._splitPointLegId = void 0, this._splitPointValue = void 0, this._mapRequestId++, this._mapJourney = void 0, this._mapLoading = !1, this._mapFallback = !1), await this._loadJourneys(e, !0);
 	}
 	async _loadJourneys(e, t = !1, n = sX) {
 		let r = ++this._journeysRequestId;
@@ -36116,16 +36238,6 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
 			minute: "2-digit"
 		});
 	}
-	_formatSample(e, t) {
-		if (e.role === "tracker") {
-			let e = t.values.latitude, n = t.values.longitude;
-			return typeof e == "number" && typeof n == "number" ? `${e.toFixed(5)}, ${n.toFixed(5)}` : this.copy.notAvailable;
-		}
-		let n = t.values.value;
-		if (typeof n != "number") return n == null ? this.copy.notAvailable : String(n);
-		let r = this.language === "de" ? "de-DE" : "en-GB", i = new Intl.NumberFormat(r, { maximumFractionDigits: 2 }).format(n);
-		return e.unit ? `${i} ${e.unit}` : i;
-	}
 	_locale() {
 		return this.language === "de" ? "de-DE" : "en-GB";
 	}
@@ -36234,105 +36346,29 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
 		let t = e.vehicle_type ?? this.vehicles?.find((t) => t.id === e.vehicle_id)?.vehicle_type ?? "";
 		return t === "ice" || t === "phev" || (e.legs ?? []).some((e) => e.fuel_consumed_l != null || e.fuel_consumption_l_100km != null);
 	}
-	_renderPreview() {
-		let e = this.copy;
-		if (this._previewLoading) return A`
-        <div class="preview-panel">
-          <p class="preview-status">${e.previewLoading}</p>
-        </div>
-      `;
-		if (this._previewError) return A`
-        <div class="preview-panel">
-          <p class="preview-status preview-error">${e.previewError}</p>
-          ${this._selectedVehicleId ? A`
-                <button
-                  class="ghost-button"
-                  type="button"
-                  @click=${() => void this._loadPreview(this._selectedVehicleId ?? "")}
-                >
-                  ${e.previewRefresh}
-                </button>
-              ` : j}
-        </div>
-      `;
-		let t = this._preview?.roles ?? [];
-		return !this._preview || t.length === 0 ? j : A`
-      <div class="preview-panel">
-        <div class="preview-head">
-          <div>
-            <h3>${e.previewTitle}</h3>
-            <p>${e.previewHint}</p>
-          </div>
-          <button
-            class="ghost-button"
-            type="button"
-            @click=${() => this._selectedVehicleId && void this._loadPreview(this._selectedVehicleId)}
-          >
-            ${e.previewRefresh}
-          </button>
-        </div>
-        <div class="preview-grid">
-          ${t.map((t) => {
-			let n = e.previewRoleLabels[t.role] ?? t.role, r = t.samples ?? [];
-			return A`
-              <div class="preview-role">
-                <div class="preview-role-head">
-                  <span class="preview-role-name">${n}</span>
-                  <span class="preview-measurement"
-                    >${t.measurement ?? ""}</span
-                  >
-                </div>
-                ${t.error ? A`<p class="preview-role-error">${t.error}</p>` : r.length === 0 ? A`<p class="preview-role-empty">${e.previewNoData}</p>` : A`
-                        <ul class="sample-list">
-                          ${r.map((e) => A`
-                              <li>
-                                <span class="sample-time"
-                                  >${this._formatTimestamp(e.timestamp)}</span
-                                >
-                                <span class="sample-value"
-                                  >${this._formatSample(t, e)}</span
-                                >
-                              </li>
-                            `)}
-                        </ul>
-                      `}
-              </div>
-            `;
-		})}
-        </div>
-      </div>
-    `;
-	}
-	_renderVehicles() {
+	_renderVehicleSwitcher() {
 		let e = this.copy, t = this.vehicles ?? [];
-		return t.length === 0 ? A`<p class="empty-state">${e.vehiclesEmpty}</p>` : A`
-      <div class="vehicle-list">
+		return t.length === 0 ? j : A`
+      <div
+        class="vehicle-switcher"
+        role="group"
+        aria-label=${e.vehicleSelectorLabel}
+      >
         ${t.map((t) => {
-			let n = e.vehicleTypes[t.vehicle_type ?? ""] ?? t.vehicle_type ?? "", r = [];
-			typeof t.usable_battery_kwh == "number" && t.usable_battery_kwh > 0 && r.push(`${t.usable_battery_kwh} kWh`), typeof t.tank_capacity_l == "number" && t.tank_capacity_l > 0 && r.push(`${t.tank_capacity_l} l`);
-			let i = Object.keys(t.roles ?? {}).length, a = this._selectedVehicleId === t.id;
+			let n = this._selectedVehicleId === t.id, r = e.vehicleTypes[t.vehicle_type ?? ""] ?? t.vehicle_type ?? "";
 			return A`
-            <div class="vehicle-item ${a ? "selected" : ""}">
-              <div class="vehicle-head">
-                <span class="vehicle-name">${t.name}</span>
-                ${n ? A`<span class="vehicle-tag">${n}</span>` : j}
-              </div>
-              <p class="vehicle-meta">
-                ${e.mappedEntities(i)}${r.length > 0 ? ` · ${r.join(" · ")}` : ""}
-              </p>
-              <button
-                class="vehicle-preview-button"
-                type="button"
-                aria-pressed=${a ? "true" : "false"}
-                @click=${() => void this._selectVehicle(t.id)}
-              >
-                ${e.vehicleOpen}
-              </button>
-            </div>
+            <button
+              class="vehicle-pill ${n ? "active" : ""}"
+              type="button"
+              aria-pressed=${n ? "true" : "false"}
+              @click=${() => void this._selectVehicle(t.id)}
+            >
+              <span class="vehicle-pill-name">${t.name}</span>
+              ${r ? A`<span class="vehicle-pill-type">${r}</span>` : j}
+            </button>
           `;
 		})}
       </div>
-      ${this._renderPreview()}
     `;
 	}
 	_renderExpandedJourney(e) {
@@ -36666,13 +36702,23 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
 		let e = this.copy, t = this._journeys ?? [], n = this._mapJourney, r = this._mapLoading === !0 || this._journeysLoading === !0 && !n;
 		return A`
       <div class="map-wrap">
-        <div class="map-frame">
+        <div class="map-frame ${this._mapExpanded === !0 ? "expanded" : ""}">
           <div
             id="tourmetry-map"
             class="map-canvas"
             role="region"
             aria-label=${e.mapLabel}
           ></div>
+          <button
+            class="map-expand-button"
+            type="button"
+            aria-pressed=${this._mapExpanded === !0 ? "true" : "false"}
+            @click=${() => {
+			this._mapExpanded = this._mapExpanded !== !0;
+		}}
+          >
+            ${this._mapExpanded === !0 ? e.mapCollapse : e.mapExpand}
+          </button>
           ${r ? A`<div class="map-chip">${e.mapLoading}</div>` : j}
           ${!n && !r ? A`
                 <div class="map-overlay">
@@ -36777,11 +36823,11 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
                 <h3 class="day-heading">${t.label}</h3>
                 <div class="journey-list">
                   ${t.journeys.map((t) => {
-			let n = this._selectedJourneyId === t.id, r = t.previous_stop && this._isServiceStop(t.previous_stop) ? t.previous_stop : null;
+			let n = this._selectedJourneyId === t.id, r = this._mapJourney?.id === t.id, i = t.previous_stop && this._isServiceStop(t.previous_stop) ? t.previous_stop : null;
 			return A`
                       <div class="journey-entry">
                         <button
-                          class="journey-item ${n ? "selected" : ""}"
+                          class="journey-item ${r ? "active" : ""}${n ? " selected" : ""}"
                           type="button"
                           aria-expanded=${n ? "true" : "false"}
                           @click=${() => void this._toggleJourneyDetail(t.id)}
@@ -36795,6 +36841,9 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
                               <span
                                 >${e.tripLegs(t.legs?.length ?? 1)}</span
                               >
+                              ${r ? A`<span class="journey-badge map-badge"
+                                    >${e.tripMapBadge}</span
+                                  >` : j}
                               ${t.merged ? A`<span class="journey-badge"
                                     >${e.tripMergedBadge}</span
                                   >` : j}
@@ -36829,20 +36878,20 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
                         </button>
                         ${n ? this._renderExpandedJourney(t.id) : j}
                       </div>
-                      ${r ? A`
+                      ${i ? A`
                             <div
-                              class="day-stop-row ${this._stopKindClass(r)}"
+                              class="day-stop-row ${this._stopKindClass(i)}"
                             >
                               <div class="day-stop-main">
                                 <span class="day-stop-kind"
-                                  >${this._stopKindLabel(r)}</span
+                                  >${this._stopKindLabel(i)}</span
                                 >
                                 <span
-                                  >${this._formatStopRange(r)}</span
+                                  >${this._formatStopRange(i)}</span
                                 >
                               </div>
                               <div class="day-stop-values">
-                                ${this._stopValues(r).map((e) => A`<span>${e}</span>`)}
+                                ${this._stopValues(i).map((e) => A`<span>${e}</span>`)}
                               </div>
                             </div>
                           ` : j}
@@ -36875,7 +36924,7 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
     `;
 	}
 	render() {
-		let e = this.copy, t = this.panel?.config?.version ?? oX, n = this.panel?.config?.repository ?? aX, r = this.hass?.config?.version ?? e.notAvailable, i = this.hass?.user?.name ?? e.notAvailable;
+		let e = this.copy, t = this.panel?.config?.version ?? oX, n = this.panel?.config?.repository ?? aX, r = this.hass?.config?.version ?? e.notAvailable, i = this.hass?.user?.name ?? e.notAvailable, a = this._journeysError === !0 || this._syncError === !0;
 		return A`
       <div class="page">
         <header class="topbar">
@@ -36910,9 +36959,9 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
             <h1>${e.heroTitle}</h1>
             <p class="lead">${e.heroLead}</p>
             <div class="pill-row">
-              <span class="status-pill ${this._previewError ? "error" : ""}">
+              <span class="status-pill ${a ? "error" : ""}">
                 <span class="status-dot" aria-hidden="true"></span>
-                ${this._previewError ? e.statusPillError : e.statusPill}
+                ${a ? e.statusPillError : e.statusPill}
               </span>
               <span class="chip">Home Assistant</span>
               <span class="chip">M3 · ${t}</span>
@@ -36920,57 +36969,15 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
           </section>
 
           <section class="grid">
-            <article class="card">
-              <div class="card-heading">
-                <span class="card-icon" aria-hidden="true">${hX}</span>
-                <h2>${e.builtTitle}</h2>
-              </div>
-              <ul class="check-list">
-                ${e.builtItems.map((e) => A`
-                    <li>
-                      <span class="check" aria-hidden="true">${hX}</span>
-                      <span>${e}</span>
-                    </li>
-                  `)}
-              </ul>
-            </article>
-
-            <article class="card">
-              <div class="card-heading">
-                <span class="card-icon next-icon" aria-hidden="true">
-                  ${gX}
-                </span>
-                <h2>${e.nextTitle}</h2>
-              </div>
-              <ol class="milestones">
-                ${e.milestones.map((e) => A`
-                    <li>
-                      <span class="milestone-id">${e.id}</span>
-                      <div>
-                        <h3>${e.title}</h3>
-                        <p>${e.text}</p>
-                      </div>
-                    </li>
-                  `)}
-              </ol>
-            </article>
-
-            <article class="card wide-card">
-              <div class="card-heading">
-                <span class="card-icon vehicle-icon" aria-hidden="true">
-                  ${vX}
-                </span>
-                <h2>${e.vehiclesTitle}</h2>
-              </div>
-              ${this._renderVehicles()}
-            </article>
-
-            <article class="card wide-card">
-              <div class="card-heading">
-                <span class="card-icon next-icon" aria-hidden="true">
-                  ${gX}
-                </span>
-                <h2>${e.tripsTitle}</h2>
+            <article class="card wide-card trips-card">
+              <div class="trips-card-head">
+                <div class="card-heading">
+                  <span class="card-icon next-icon" aria-hidden="true">
+                    ${hX}
+                  </span>
+                  <h2>${e.tripsTitle}</h2>
+                </div>
+                ${this._renderVehicleSwitcher()}
               </div>
               ${(this.vehicles?.length ?? 0) > 0 ? A`
                     <div class="trips-layout">
@@ -36985,7 +36992,7 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
             <article class="card wide-card">
               <div class="card-heading">
                 <span class="card-icon system-icon" aria-hidden="true">
-                  ${_X}
+                  ${gX}
                 </span>
                 <h2>${e.systemTitle}</h2>
               </div>
@@ -37028,5 +37035,5 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.0", sX = 20, cX = 20
     `;
 	}
 };
-customElements.get("tourmetry-panel") || customElements.define("tourmetry-panel", yX);
-export { yX as TourmetryPanel };
+customElements.get("tourmetry-panel") || customElements.define("tourmetry-panel", _X);
+export { _X as TourmetryPanel };

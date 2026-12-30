@@ -64,7 +64,7 @@ Manual installation: copy `custom_components/tourmetry` into your Home Assistant
    - **Plug-in hybrid:** all of the above
    Usable battery capacity and tank capacity are optional and have no default values.
 5. TourMetry looks up matching measurements by the `entity_id` tag, picks fields containing the expected values and shows the discovered mappings together with the latest samples.
-6. Confirm to save the vehicle. The panel lists configured vehicles and shows a **live data preview** with the latest samples from InfluxDB; use **Refresh** to reload it. Selecting a vehicle also loads its trips; the first trip analysis runs automatically from InfluxDB.
+6. Confirm to save the vehicle. The panel opens the trip dashboard, selects the vehicle and loads its trips; the first trip analysis runs automatically from InfluxDB.
 
 ### Trip detection and metrics
 
@@ -81,7 +81,9 @@ Manual installation: copy `custom_components/tourmetry` into your Home Assistant
 
 ### Map and tile settings
 
-- **Map:** The trips card shows a MapLibre map next to the trip list (desktop) or above it (narrow screens). By default it previews the newest visible trip and updates when a trip is opened. Start/end, charging/refuelling stops and generic stops between merged legs are marked; charging/refuelling/generic stop markers open a short popup on click.
+- **Dashboard layout:** The trips area is the main view of the panel. On desktop the page is wider and shows a scrollable trip list (about 400 px) next to a large sticky MapLibre map; on narrow screens the map is on top of the list. The earlier milestone cards and the panel's live vehicle preview were removed from the main dashboard; the setup flow still previews discovered mappings and samples before saving.
+- **Map/list sync:** The map shows the newest visible trip on first load, and that row is highlighted and marked **Map** in the list even while its details stay collapsed. Opening another trip moves the marker highlight and map; closing the details keeps the route active. **Expand map** opens a viewport-sized map.
+- **Auto-fit:** Every route change fits all route points and markers into the map with responsive padding and a sensible maximum zoom. Container size changes (including expanding the map) refit automatically until you pan or zoom the map yourself; a new route resets that behaviour. Start/end, charging/refuelling stops and generic stops between merged legs are marked; charging/refuelling/generic stop markers open a short popup on click.
 - **Built-in tiles:** The style presets use the public [OpenFreeMap](https://openfreemap.org/) instance with OpenStreetMap data. OpenFreeMap is free, requires no API key, sets no cookies and has no request limits; attribution is added automatically by MapLibre and must remain visible. The public OpenStreetMap demo tile server is not used.
 - **Custom style:** Under **Settings → Devices & services → TourMetry → Configure** you can choose a preset or enter a custom/self-hosted MapLibre style URL and attribution. The attribution field is shown on the map and must cover the required map data attribution if the style itself does not contain it.
 - **Privacy:** With the default presets your browser requests map tiles for the visible map area from OpenFreeMap; route coordinates are not sent as part of the tile URL. TourMetry itself collects no telemetry. Choose a custom/self-hosted style if you do not want requests to the public tile instance.

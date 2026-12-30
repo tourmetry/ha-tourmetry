@@ -246,6 +246,10 @@ interface Copy {
   mapEmpty: string;
   mapFallback: string;
   mapLegendGps: string;
+  mapExpand: string;
+  mapCollapse: string;
+  vehicleSelectorLabel: string;
+  tripMapBadge: string;
   tripDistance: string;
   tripConsumption: string;
   tripLegs: (count: number) => string;
@@ -292,7 +296,7 @@ interface Copy {
 }
 
 const REPOSITORY_URL = "https://github.com/tourmetry/ha-tourmetry";
-const DEFAULT_VERSION = "0.4.0";
+const DEFAULT_VERSION = "0.4.1";
 const JOURNEY_PAGE_SIZE = 20;
 const JOURNEY_MAX_PAGE_SIZE = 200;
 const STOP_NOTABLE_MIN_DURATION_S = 240;
@@ -313,7 +317,7 @@ const COPY: Record<Language, Copy> = {
     heroLead:
       "TourMetry macht aus deinem Fahrtenverlauf in InfluxDB ein verständliches Fahrtenbuch: Strecke, Dauer, Distanz und Verbrauch – direkt in Home Assistant.",
     statusPill: "Fahrtenanalyse & Karte aktiv",
-    statusPillError: "Datenvorschau nicht verfügbar",
+    statusPillError: "Fahrten momentan nicht verfügbar",
     builtTitle: "Was schon steht",
     builtItems: [
       "Integration und Sidebar-Panel in Home Assistant",
@@ -387,6 +391,10 @@ const COPY: Record<Language, Copy> = {
     mapFallback:
       "Kartenhintergrund nicht verfügbar – Route wird ohne Kacheln angezeigt.",
     mapLegendGps: "GPS-Track",
+    mapExpand: "Karte groß",
+    mapCollapse: "Karte verkleinern",
+    vehicleSelectorLabel: "Fahrzeug auswählen",
+    tripMapBadge: "Karte",
     tripDistance: "Distanz",
     tripConsumption: "Verbrauch",
     tripLegs: (count) => (count === 1 ? "1 Etappe" : `${count} Etappen`),
@@ -448,7 +456,7 @@ const COPY: Record<Language, Copy> = {
     heroLead:
       "TourMetry turns your vehicle history in InfluxDB into a readable trip log: route, duration, distance and consumption — right inside Home Assistant.",
     statusPill: "Trip analysis & map active",
-    statusPillError: "Data preview unavailable",
+    statusPillError: "Trips temporarily unavailable",
     builtTitle: "Already in place",
     builtItems: [
       "Integration and sidebar panel in Home Assistant",
@@ -520,6 +528,10 @@ const COPY: Record<Language, Copy> = {
     mapEmpty: "No trip to display yet.",
     mapFallback: "Map background unavailable – showing route without tiles.",
     mapLegendGps: "GPS track",
+    mapExpand: "Expand map",
+    mapCollapse: "Shrink map",
+    vehicleSelectorLabel: "Select vehicle",
+    tripMapBadge: "Map",
     tripDistance: "Distance",
     tripConsumption: "Consumption",
     tripLegs: (count) => (count === 1 ? "1 leg" : `${count} legs`),
@@ -636,9 +648,6 @@ export class TourmetryPanel extends LitElement {
     narrow: { type: Boolean },
     panel: { attribute: false },
     vehicles: { state: true },
-    _preview: { state: true },
-    _previewLoading: { state: true },
-    _previewError: { state: true },
     _selectedVehicleId: { state: true },
     _journeys: { state: true },
     _journeysLoading: { state: true },
@@ -661,15 +670,13 @@ export class TourmetryPanel extends LitElement {
     _mapJourney: { state: true },
     _mapLoading: { state: true },
     _mapFallback: { state: true },
+    _mapExpanded: { state: true },
   };
 
   declare hass?: TourmetryHass;
   declare narrow?: boolean;
   declare panel?: TourmetryPanelInfo;
   declare vehicles?: VehicleSummary[];
-  declare _preview?: VehiclePreviewResponse;
-  declare _previewLoading?: boolean;
-  declare _previewError?: boolean;
   declare _selectedVehicleId?: string;
   declare _journeys?: Journey[];
   declare _journeysLoading?: boolean;
@@ -692,6 +699,7 @@ export class TourmetryPanel extends LitElement {
   declare _mapJourney?: JourneyDetailResponse;
   declare _mapLoading?: boolean;
   declare _mapFallback?: boolean;
+  declare _mapExpanded?: boolean;
 
   private _vehiclesRequested = false;
   private _mapSettingsRequested = false;
@@ -712,6 +720,7 @@ export class TourmetryPanel extends LitElement {
       --tm-blue-soft: rgba(47, 111, 237, 0.12);
       --tm-border: var(--divider-color, rgba(100, 116, 139, 0.22));
       --tm-muted: var(--secondary-text-color, #5b6773);
+      --tm-trips-height: clamp(520px, 68vh, 760px);
       display: block;
       min-height: 100vh;
       color: var(--primary-text-color, #1f2933);
@@ -738,9 +747,9 @@ export class TourmetryPanel extends LitElement {
     }
 
     .page {
-      width: min(1120px, 100%);
+      width: min(1480px, 100%);
       margin: 0 auto;
-      padding: 20px clamp(18px, 4vw, 40px) 32px;
+      padding: 20px clamp(18px, 3vw, 40px) 32px;
     }
 
     .topbar {
@@ -824,7 +833,7 @@ export class TourmetryPanel extends LitElement {
     }
 
     .hero {
-      padding: clamp(30px, 5vw, 58px) 0 clamp(26px, 3.5vw, 38px);
+      padding: clamp(20px, 3.2vw, 38px) 0 clamp(18px, 2.4vw, 28px);
     }
 
     .eyebrow {
@@ -1339,9 +1348,19 @@ export class TourmetryPanel extends LitElement {
       background: var(--tm-teal-soft);
     }
 
+    .journey-item.active {
+      border-color: color-mix(in srgb, var(--tm-teal) 55%, var(--tm-border));
+      background: color-mix(in srgb, var(--tm-teal-soft) 55%, transparent);
+    }
+
     .journey-item.selected {
       border-color: var(--tm-teal);
       box-shadow: 0 0 0 1px var(--tm-teal);
+    }
+
+    .journey-badge.map-badge {
+      background: var(--tm-teal-soft);
+      color: var(--tm-teal);
     }
 
     .journey-main {
@@ -1717,16 +1736,69 @@ export class TourmetryPanel extends LitElement {
       font-variant-numeric: tabular-nums;
     }
 
+    .trips-card-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px 20px;
+    }
+
+    .vehicle-switcher {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .vehicle-pill {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 8px;
+      min-height: 34px;
+      padding: 5px 12px;
+      border: 1px solid var(--tm-border);
+      border-radius: 999px;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+    }
+
+    .vehicle-pill:hover {
+      background: var(--tm-teal-soft);
+    }
+
+    .vehicle-pill.active {
+      border-color: var(--tm-teal);
+      background: var(--tm-teal-soft);
+      box-shadow: 0 0 0 1px var(--tm-teal);
+    }
+
+    .vehicle-pill-name {
+      font-size: 0.86rem;
+      font-weight: 700;
+    }
+
+    .vehicle-pill-type {
+      color: var(--tm-muted);
+      font-size: 0.72rem;
+    }
+
     .trips-layout {
       display: grid;
-      grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-      gap: 18px;
+      grid-template-columns: minmax(360px, 400px) minmax(0, 1fr);
+      gap: 20px;
       align-items: start;
-      margin-top: 20px;
+      margin-top: 18px;
     }
 
     .trips-list-column {
       min-width: 0;
+      max-height: calc(var(--tm-trips-height) + 34px);
+      overflow-y: auto;
+      padding-right: 4px;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
     }
 
     .trips-list-column .trips-panel {
@@ -1746,11 +1818,46 @@ export class TourmetryPanel extends LitElement {
 
     .map-frame {
       position: relative;
-      height: clamp(320px, 55vh, 520px);
+      height: var(--tm-trips-height);
       overflow: hidden;
       border: 1px solid var(--tm-border);
       border-radius: 16px;
       background: #e8eef1;
+    }
+
+    .map-frame.expanded {
+      position: fixed;
+      inset: 16px;
+      z-index: 1000;
+      height: auto;
+      border-radius: 20px;
+      box-shadow: 0 24px 64px rgba(15, 23, 42, 0.35);
+    }
+
+    .map-expand-button {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      z-index: 5;
+      min-height: 30px;
+      padding: 4px 10px;
+      border: 1px solid var(--tm-border);
+      border-radius: 10px;
+      background: color-mix(
+        in srgb,
+        var(--card-background-color, #ffffff) 92%,
+        transparent
+      );
+      color: var(--primary-text-color, #1f2933);
+      font: inherit;
+      font-size: 0.76rem;
+      font-weight: 650;
+      cursor: pointer;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.14);
+    }
+
+    .map-expand-button:hover {
+      background: var(--tm-teal-soft);
     }
 
     .map-canvas {
@@ -1780,9 +1887,11 @@ export class TourmetryPanel extends LitElement {
     .map-chip {
       position: absolute;
       top: 12px;
-      left: 12px;
+      left: 50%;
       z-index: 3;
       padding: 4px 10px;
+      transform: translateX(-50%);
+      white-space: nowrap;
       border: 1px solid var(--tm-border);
       border-radius: 999px;
       background: var(--card-background-color, #ffffff);
@@ -1988,6 +2097,16 @@ export class TourmetryPanel extends LitElement {
         position: static;
         order: -1;
       }
+
+      .trips-list-column {
+        max-height: none;
+        overflow: visible;
+        padding-right: 0;
+      }
+
+      .map-frame {
+        height: clamp(300px, 46vh, 460px);
+      }
     }
 
     @media (max-width: 780px) {
@@ -1995,8 +2114,9 @@ export class TourmetryPanel extends LitElement {
         grid-template-columns: minmax(0, 1fr);
       }
 
-      .map-frame {
-        height: 300px;
+      .map-frame.expanded {
+        inset: 0;
+        border-radius: 0;
       }
 
       .wide-card {
@@ -2191,44 +2311,7 @@ export class TourmetryPanel extends LitElement {
       this._mapLoading = false;
       this._mapFallback = false;
     }
-    await Promise.all([
-      this._loadPreview(vehicleId),
-      this._loadJourneys(vehicleId, true),
-    ]);
-  }
-
-  private async _loadPreview(vehicleId: string): Promise<void> {
-    this._previewLoading = true;
-    this._previewError = false;
-
-    const callApi = this.hass?.callApi;
-    if (typeof callApi !== "function") {
-      this._preview = undefined;
-      this._previewLoading = false;
-      return;
-    }
-
-    try {
-      const response = (await callApi.call(
-        this.hass,
-        "GET",
-        `tourmetry/vehicles/${encodeURIComponent(vehicleId)}/preview`,
-      )) as VehiclePreviewResponse;
-      if (this._selectedVehicleId !== vehicleId) {
-        return;
-      }
-      this._preview = response;
-      this._previewError = Boolean(response?.error);
-    } catch {
-      if (this._selectedVehicleId === vehicleId) {
-        this._preview = undefined;
-        this._previewError = true;
-      }
-    } finally {
-      if (this._selectedVehicleId === vehicleId) {
-        this._previewLoading = false;
-      }
-    }
+    await this._loadJourneys(vehicleId, true);
   }
 
   private async _loadJourneys(
@@ -2752,29 +2835,6 @@ export class TourmetryPanel extends LitElement {
     });
   }
 
-  private _formatSample(role: PreviewRole, sample: PreviewSample): string {
-    if (role.role === "tracker") {
-      const latitude = sample.values.latitude;
-      const longitude = sample.values.longitude;
-      if (typeof latitude === "number" && typeof longitude === "number") {
-        return `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
-      }
-      return this.copy.notAvailable;
-    }
-
-    const value = sample.values.value;
-    if (typeof value !== "number") {
-      return value === null || value === undefined
-        ? this.copy.notAvailable
-        : String(value);
-    }
-    const locale = this.language === "de" ? "de-DE" : "en-GB";
-    const formatted = new Intl.NumberFormat(locale, {
-      maximumFractionDigits: 2,
-    }).format(value);
-    return role.unit ? `${formatted} ${role.unit}` : formatted;
-  }
-
   private _locale(): string {
     return this.language === "de" ? "de-DE" : "en-GB";
   }
@@ -3088,157 +3148,39 @@ export class TourmetryPanel extends LitElement {
     );
   }
 
-  private _renderPreview() {
-    const copy = this.copy;
-
-    if (this._previewLoading) {
-      return html`
-        <div class="preview-panel">
-          <p class="preview-status">${copy.previewLoading}</p>
-        </div>
-      `;
-    }
-
-    if (this._previewError) {
-      return html`
-        <div class="preview-panel">
-          <p class="preview-status preview-error">${copy.previewError}</p>
-          ${this._selectedVehicleId
-            ? html`
-                <button
-                  class="ghost-button"
-                  type="button"
-                  @click=${() =>
-                    void this._loadPreview(this._selectedVehicleId ?? "")}
-                >
-                  ${copy.previewRefresh}
-                </button>
-              `
-            : nothing}
-        </div>
-      `;
-    }
-
-    const roles = this._preview?.roles ?? [];
-    if (!this._preview || roles.length === 0) {
-      return nothing;
-    }
-
-    return html`
-      <div class="preview-panel">
-        <div class="preview-head">
-          <div>
-            <h3>${copy.previewTitle}</h3>
-            <p>${copy.previewHint}</p>
-          </div>
-          <button
-            class="ghost-button"
-            type="button"
-            @click=${() =>
-              this._selectedVehicleId &&
-              void this._loadPreview(this._selectedVehicleId)}
-          >
-            ${copy.previewRefresh}
-          </button>
-        </div>
-        <div class="preview-grid">
-          ${roles.map((role) => {
-            const label = copy.previewRoleLabels[role.role] ?? role.role;
-            const samples = role.samples ?? [];
-            return html`
-              <div class="preview-role">
-                <div class="preview-role-head">
-                  <span class="preview-role-name">${label}</span>
-                  <span class="preview-measurement"
-                    >${role.measurement ?? ""}</span
-                  >
-                </div>
-                ${role.error
-                  ? html`<p class="preview-role-error">${role.error}</p>`
-                  : samples.length === 0
-                    ? html`<p class="preview-role-empty">${copy.previewNoData}</p>`
-                    : html`
-                        <ul class="sample-list">
-                          ${samples.map(
-                            (sample) => html`
-                              <li>
-                                <span class="sample-time"
-                                  >${this._formatTimestamp(sample.timestamp)}</span
-                                >
-                                <span class="sample-value"
-                                  >${this._formatSample(role, sample)}</span
-                                >
-                              </li>
-                            `,
-                          )}
-                        </ul>
-                      `}
-              </div>
-            `;
-          })}
-        </div>
-      </div>
-    `;
-  }
-
-  private _renderVehicles() {
+  private _renderVehicleSwitcher() {
     const copy = this.copy;
     const vehicles = this.vehicles ?? [];
-
     if (vehicles.length === 0) {
-      return html`<p class="empty-state">${copy.vehiclesEmpty}</p>`;
+      return nothing;
     }
-
     return html`
-      <div class="vehicle-list">
+      <div
+        class="vehicle-switcher"
+        role="group"
+        aria-label=${copy.vehicleSelectorLabel}
+      >
         ${vehicles.map((vehicle) => {
+          const active = this._selectedVehicleId === vehicle.id;
           const typeLabel =
             copy.vehicleTypes[vehicle.vehicle_type ?? ""] ??
             vehicle.vehicle_type ??
             "";
-          const capacities: string[] = [];
-          if (
-            typeof vehicle.usable_battery_kwh === "number" &&
-            vehicle.usable_battery_kwh > 0
-          ) {
-            capacities.push(`${vehicle.usable_battery_kwh} kWh`);
-          }
-          if (
-            typeof vehicle.tank_capacity_l === "number" &&
-            vehicle.tank_capacity_l > 0
-          ) {
-            capacities.push(`${vehicle.tank_capacity_l} l`);
-          }
-          const roleCount = Object.keys(vehicle.roles ?? {}).length;
-
-          const selected = this._selectedVehicleId === vehicle.id;
-
           return html`
-            <div class="vehicle-item ${selected ? "selected" : ""}">
-              <div class="vehicle-head">
-                <span class="vehicle-name">${vehicle.name}</span>
-                ${typeLabel
-                  ? html`<span class="vehicle-tag">${typeLabel}</span>`
-                  : nothing}
-              </div>
-              <p class="vehicle-meta">
-                ${copy.mappedEntities(roleCount)}${capacities.length > 0
-                  ? ` · ${capacities.join(" · ")}`
-                  : ""}
-              </p>
-              <button
-                class="vehicle-preview-button"
-                type="button"
-                aria-pressed=${selected ? "true" : "false"}
-                @click=${() => void this._selectVehicle(vehicle.id)}
-              >
-                ${copy.vehicleOpen}
-              </button>
-            </div>
+            <button
+              class="vehicle-pill ${active ? "active" : ""}"
+              type="button"
+              aria-pressed=${active ? "true" : "false"}
+              @click=${() => void this._selectVehicle(vehicle.id)}
+            >
+              <span class="vehicle-pill-name">${vehicle.name}</span>
+              ${typeLabel
+                ? html`<span class="vehicle-pill-type">${typeLabel}</span>`
+                : nothing}
+            </button>
           `;
         })}
       </div>
-      ${this._renderPreview()}
     `;
   }
 
@@ -3760,13 +3702,25 @@ export class TourmetryPanel extends LitElement {
       (this._journeysLoading === true && !mapJourney);
     return html`
       <div class="map-wrap">
-        <div class="map-frame">
+        <div class="map-frame ${this._mapExpanded === true ? "expanded" : ""}">
           <div
             id="tourmetry-map"
             class="map-canvas"
             role="region"
             aria-label=${copy.mapLabel}
           ></div>
+          <button
+            class="map-expand-button"
+            type="button"
+            aria-pressed=${this._mapExpanded === true ? "true" : "false"}
+            @click=${() => {
+              this._mapExpanded = this._mapExpanded !== true;
+            }}
+          >
+            ${this._mapExpanded === true
+              ? copy.mapCollapse
+              : copy.mapExpand}
+          </button>
           ${loading
             ? html`<div class="map-chip">${copy.mapLoading}</div>`
             : nothing}
@@ -3942,6 +3896,7 @@ export class TourmetryPanel extends LitElement {
                   ${group.journeys.map((journey) => {
                     const selected =
                       this._selectedJourneyId === journey.id;
+                    const active = this._mapJourney?.id === journey.id;
                     const previousStop =
                       journey.previous_stop &&
                       this._isServiceStop(journey.previous_stop)
@@ -3950,7 +3905,9 @@ export class TourmetryPanel extends LitElement {
                     return html`
                       <div class="journey-entry">
                         <button
-                          class="journey-item ${selected ? "selected" : ""}"
+                          class="journey-item ${active ? "active" : ""}${selected
+                            ? " selected"
+                            : ""}"
                           type="button"
                           aria-expanded=${selected ? "true" : "false"}
                           @click=${() =>
@@ -3967,6 +3924,11 @@ export class TourmetryPanel extends LitElement {
                                   journey.legs?.length ?? 1,
                                 )}</span
                               >
+                              ${active
+                                ? html`<span class="journey-badge map-badge"
+                                    >${copy.tripMapBadge}</span
+                                  >`
+                                : nothing}
                               ${journey.merged
                                 ? html`<span class="journey-badge"
                                     >${copy.tripMergedBadge}</span
@@ -4077,6 +4039,8 @@ export class TourmetryPanel extends LitElement {
     const repositoryUrl = this.panel?.config?.repository ?? REPOSITORY_URL;
     const hassVersion = this.hass?.config?.version ?? copy.notAvailable;
     const userName = this.hass?.user?.name ?? copy.notAvailable;
+    const tripsError =
+      this._journeysError === true || this._syncError === true;
 
     return html`
       <div class="page">
@@ -4114,9 +4078,9 @@ export class TourmetryPanel extends LitElement {
             <h1>${copy.heroTitle}</h1>
             <p class="lead">${copy.heroLead}</p>
             <div class="pill-row">
-              <span class="status-pill ${this._previewError ? "error" : ""}">
+              <span class="status-pill ${tripsError ? "error" : ""}">
                 <span class="status-dot" aria-hidden="true"></span>
-                ${this._previewError ? copy.statusPillError : copy.statusPill}
+                ${tripsError ? copy.statusPillError : copy.statusPill}
               </span>
               <span class="chip">Home Assistant</span>
               <span class="chip">M3 · ${version}</span>
@@ -4124,61 +4088,15 @@ export class TourmetryPanel extends LitElement {
           </section>
 
           <section class="grid">
-            <article class="card">
-              <div class="card-heading">
-                <span class="card-icon" aria-hidden="true">${checkIcon}</span>
-                <h2>${copy.builtTitle}</h2>
-              </div>
-              <ul class="check-list">
-                ${copy.builtItems.map(
-                  (item) => html`
-                    <li>
-                      <span class="check" aria-hidden="true">${checkIcon}</span>
-                      <span>${item}</span>
-                    </li>
-                  `,
-                )}
-              </ul>
-            </article>
-
-            <article class="card">
-              <div class="card-heading">
-                <span class="card-icon next-icon" aria-hidden="true">
-                  ${routeIcon}
-                </span>
-                <h2>${copy.nextTitle}</h2>
-              </div>
-              <ol class="milestones">
-                ${copy.milestones.map(
-                  (milestone) => html`
-                    <li>
-                      <span class="milestone-id">${milestone.id}</span>
-                      <div>
-                        <h3>${milestone.title}</h3>
-                        <p>${milestone.text}</p>
-                      </div>
-                    </li>
-                  `,
-                )}
-              </ol>
-            </article>
-
-            <article class="card wide-card">
-              <div class="card-heading">
-                <span class="card-icon vehicle-icon" aria-hidden="true">
-                  ${carIcon}
-                </span>
-                <h2>${copy.vehiclesTitle}</h2>
-              </div>
-              ${this._renderVehicles()}
-            </article>
-
-            <article class="card wide-card">
-              <div class="card-heading">
-                <span class="card-icon next-icon" aria-hidden="true">
-                  ${routeIcon}
-                </span>
-                <h2>${copy.tripsTitle}</h2>
+            <article class="card wide-card trips-card">
+              <div class="trips-card-head">
+                <div class="card-heading">
+                  <span class="card-icon next-icon" aria-hidden="true">
+                    ${routeIcon}
+                  </span>
+                  <h2>${copy.tripsTitle}</h2>
+                </div>
+                ${this._renderVehicleSwitcher()}
               </div>
               ${(this.vehicles?.length ?? 0) > 0
                 ? html`
