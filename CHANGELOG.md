@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-30
+
+### Changed
+
+- Replaced the text **Expand map** button with an icon-only fullscreen button; the expanded map shows a clear close icon in the top-left corner, and Escape also exits fullscreen
+- README documents the icon fullscreen and close behaviour
+
 ## [0.4.1] - 2026-12-30
 
 ### Changed

@@ -34203,7 +34203,7 @@ var wY = "tourmetry-route", TY = "tourmetry-route-casing", EY = "tourmetry-route
 	}
 }, 
 // src/tourmetry-panel.ts
-aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.1", sX = 20, cX = 200, lX = 240, uX = {
+aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.2", sX = 20, cX = 200, lX = 240, uX = {
 	style: "openfreemap_liberty",
 	style_url: "https://tiles.openfreemap.org/styles/liberty",
 	attribution: "OpenFreeMap · © OpenMapTiles · Data from OpenStreetMap",
@@ -34286,8 +34286,8 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.1", sX = 20, cX = 20
 		mapEmpty: "Noch keine Fahrt zum Anzeigen.",
 		mapFallback: "Kartenhintergrund nicht verfügbar – Route wird ohne Kacheln angezeigt.",
 		mapLegendGps: "GPS-Track",
-		mapExpand: "Karte groß",
-		mapCollapse: "Karte verkleinern",
+		mapExpand: "Karte im Vollbild öffnen",
+		mapCollapse: "Vollbild schließen",
 		vehicleSelectorLabel: "Fahrzeug auswählen",
 		tripMapBadge: "Karte",
 		tripDistance: "Distanz",
@@ -34411,8 +34411,8 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.1", sX = 20, cX = 20
 		mapEmpty: "No trip to display yet.",
 		mapFallback: "Map background unavailable – showing route without tiles.",
 		mapLegendGps: "GPS track",
-		mapExpand: "Expand map",
-		mapCollapse: "Shrink map",
+		mapExpand: "Open map in fullscreen",
+		mapCollapse: "Close fullscreen",
 		vehicleSelectorLabel: "Select vehicle",
 		tripMapBadge: "Map",
 		tripDistance: "Distance",
@@ -34514,7 +34514,15 @@ he`
     <path d="M6.3 12h11.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"></path>
   </svg>
 `;
-var _X = class extends at {
+var _X = he`
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
+  </svg>
+`, vX = he`
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"></path>
+  </svg>
+`, yX = class extends at {
 	static properties = {
 		hass: { attribute: !1 },
 		narrow: { type: Boolean },
@@ -34553,6 +34561,9 @@ var _X = class extends at {
 	_tripMapContainer;
 	_appliedMapJourney;
 	_autoSyncAttempted = /* @__PURE__ */ new Set();
+	_handleKeydown = (e) => {
+		e.key === "Escape" && this._mapExpanded === !0 && (this._mapExpanded = !1);
+	};
 	static styles = [o`
     :host {
       --tm-teal: #0f9f8f;
@@ -35679,26 +35690,43 @@ var _X = class extends at {
       position: absolute;
       top: 10px;
       left: 10px;
-      z-index: 5;
-      min-height: 30px;
-      padding: 4px 10px;
+      z-index: 20;
+      display: grid;
+      place-items: center;
+      width: 38px;
+      height: 38px;
+      padding: 0;
       border: 1px solid var(--tm-border);
-      border-radius: 10px;
+      border-radius: 12px;
       background: color-mix(
         in srgb,
-        var(--card-background-color, #ffffff) 92%,
+        var(--card-background-color, #ffffff) 94%,
         transparent
       );
       color: var(--primary-text-color, #1f2933);
-      font: inherit;
-      font-size: 0.76rem;
-      font-weight: 650;
       cursor: pointer;
-      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.14);
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.16);
+    }
+
+    .map-expand-button svg {
+      display: block;
+      width: 19px;
+      height: 19px;
     }
 
     .map-expand-button:hover {
       background: var(--tm-teal-soft);
+    }
+
+    .map-frame.expanded .map-expand-button {
+      top: 14px;
+      left: 14px;
+      z-index: 20;
+      width: 42px;
+      height: 42px;
+      border-color: color-mix(in srgb, var(--tm-border) 70%, #64748b);
+      background: var(--card-background-color, #ffffff);
+      box-shadow: 0 6px 20px rgba(15, 23, 42, 0.3);
     }
 
     .map-canvas {
@@ -36002,10 +36030,10 @@ var _X = class extends at {
 		return fX[this.language];
 	}
 	connectedCallback() {
-		super.connectedCallback(), this._hasRendered && this.requestUpdate();
+		super.connectedCallback(), window.addEventListener("keydown", this._handleKeydown), this._hasRendered && this.requestUpdate();
 	}
 	disconnectedCallback() {
-		this._destroyMap(), super.disconnectedCallback();
+		window.removeEventListener("keydown", this._handleKeydown), this._destroyMap(), super.disconnectedCallback();
 	}
 	updated(e) {
 		super.updated(e), this._hasRendered = !0, e.has("hass") && this.hass !== void 0 && (this._vehiclesRequested || (this._vehiclesRequested = !0, this._loadVehicles()), this._mapSettingsRequested || (this._mapSettingsRequested = !0, this._loadMapSettings())), this._syncMap();
@@ -36712,12 +36740,14 @@ var _X = class extends at {
           <button
             class="map-expand-button"
             type="button"
+            aria-label=${this._mapExpanded === !0 ? e.mapCollapse : e.mapExpand}
+            title=${this._mapExpanded === !0 ? e.mapCollapse : e.mapExpand}
             aria-pressed=${this._mapExpanded === !0 ? "true" : "false"}
             @click=${() => {
 			this._mapExpanded = this._mapExpanded !== !0;
 		}}
           >
-            ${this._mapExpanded === !0 ? e.mapCollapse : e.mapExpand}
+            ${this._mapExpanded === !0 ? vX : _X}
           </button>
           ${r ? A`<div class="map-chip">${e.mapLoading}</div>` : j}
           ${!n && !r ? A`
@@ -37035,5 +37065,5 @@ var _X = class extends at {
     `;
 	}
 };
-customElements.get("tourmetry-panel") || customElements.define("tourmetry-panel", _X);
-export { _X as TourmetryPanel };
+customElements.get("tourmetry-panel") || customElements.define("tourmetry-panel", yX);
+export { yX as TourmetryPanel };
