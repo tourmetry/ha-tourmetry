@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-30
+
+### Fixed
+
+- Map fullscreen now uses the native browser Fullscreen API with a CSS overlay fallback, keeping the close button above the Home Assistant sidebar instead of behind it
+- Fullscreen close, zoom and attribution controls respect mobile safe-area insets so they remain usable below the status bar and battery indicator
+- Escape and browser-driven fullscreen exits synchronize the expanded map state
+
+### Changed
+
+- Map legend is now built from the markers and route actually present on the selected trip and hides unused stop types
+- Added distinct **Start** and **Destination** legend entries with the same icons/colors used on the map
+- README documents fullscreen safe-area handling and the dynamic legend
+
 ## [0.4.2] - 2026-12-30
 
 ### Changed

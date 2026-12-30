@@ -34203,7 +34203,7 @@ var wY = "tourmetry-route", TY = "tourmetry-route-casing", EY = "tourmetry-route
 	}
 }, 
 // src/tourmetry-panel.ts
-aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.2", sX = 20, cX = 200, lX = 240, uX = {
+aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.3", sX = 20, cX = 200, lX = 240, uX = {
 	style: "openfreemap_liberty",
 	style_url: "https://tiles.openfreemap.org/styles/liberty",
 	attribution: "OpenFreeMap · © OpenMapTiles · Data from OpenStreetMap",
@@ -34522,7 +34522,27 @@ var _X = he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"></path>
   </svg>
-`, yX = class extends at {
+`, yX = he`
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="12" cy="12" r="7" fill="currentColor"></circle>
+  </svg>
+`, bX = he`
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="12" cy="12" r="6" fill="none" stroke="currentColor" stroke-width="3"></circle>
+  </svg>
+`, xX = he`
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M13 2 5 14h6l-1 8 8-12h-6l1-8Z" fill="currentColor"></path>
+  </svg>
+`, SX = he`
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M12 2C8.5 7.5 5 11 5 15a7 7 0 0 0 14 0c0-4-3.5-7.5-7-13Z" fill="currentColor"></path>
+  </svg>
+`, CX = he`
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="12" cy="12" r="5" fill="currentColor"></circle>
+  </svg>
+`, wX = class extends at {
 	static properties = {
 		hass: { attribute: !1 },
 		narrow: { type: Boolean },
@@ -34562,7 +34582,10 @@ var _X = he`
 	_appliedMapJourney;
 	_autoSyncAttempted = /* @__PURE__ */ new Set();
 	_handleKeydown = (e) => {
-		e.key === "Escape" && this._mapExpanded === !0 && (this._mapExpanded = !1);
+		e.key === "Escape" && this._mapExpanded === !0 && this._exitMapFullscreen();
+	};
+	_handleFullscreenChange = () => {
+		this._mapExpanded === !0 && !this._isNativeFullscreen() && (this._mapExpanded = !1);
 	};
 	static styles = [o`
     :host {
@@ -35677,13 +35700,23 @@ var _X = he`
       background: #e8eef1;
     }
 
-    .map-frame.expanded {
+    .map-frame.expanded,
+    .map-frame:fullscreen {
       position: fixed;
-      inset: 16px;
+      inset: 0;
       z-index: 1000;
-      height: auto;
-      border-radius: 20px;
-      box-shadow: 0 24px 64px rgba(15, 23, 42, 0.35);
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      margin: 0;
+      border: 0;
+      border-radius: 0;
+      background: #e8eef1;
+      box-shadow: none;
+    }
+
+    .map-frame:fullscreen::backdrop {
+      background: #0f172a;
     }
 
     .map-expand-button {
@@ -35718,15 +35751,38 @@ var _X = he`
       background: var(--tm-teal-soft);
     }
 
-    .map-frame.expanded .map-expand-button {
-      top: 14px;
-      left: 14px;
+    .map-frame.expanded .map-expand-button,
+    .map-frame:fullscreen .map-expand-button {
+      top: calc(env(safe-area-inset-top, 0px) + 14px);
+      left: calc(env(safe-area-inset-left, 0px) + 14px);
       z-index: 20;
       width: 42px;
       height: 42px;
       border-color: color-mix(in srgb, var(--tm-border) 70%, #64748b);
       background: var(--card-background-color, #ffffff);
       box-shadow: 0 6px 20px rgba(15, 23, 42, 0.3);
+    }
+
+    .map-frame.expanded .maplibregl-ctrl-top-right,
+    .map-frame:fullscreen .maplibregl-ctrl-top-right {
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-right: env(safe-area-inset-right, 0px);
+    }
+
+    .map-frame.expanded .maplibregl-ctrl-bottom-right,
+    .map-frame:fullscreen .maplibregl-ctrl-bottom-right {
+      padding-right: env(safe-area-inset-right, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    .map-frame.expanded .map-chip,
+    .map-frame:fullscreen .map-chip {
+      top: calc(env(safe-area-inset-top, 0px) + 12px);
+    }
+
+    .map-frame.expanded .map-fallback-note,
+    .map-frame:fullscreen .map-fallback-note {
+      bottom: calc(env(safe-area-inset-bottom, 0px) + 36px);
     }
 
     .map-canvas {
@@ -35807,23 +35863,47 @@ var _X = he`
       background: var(--tm-teal);
     }
 
-    .map-legend-dot {
-      display: inline-block;
-      width: 9px;
-      height: 9px;
+    .map-legend-icon {
+      display: grid;
+      place-items: center;
+      width: 18px;
+      height: 18px;
+      flex: none;
       border-radius: 50%;
+      background: #64748b;
+      color: #ffffff;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
     }
 
-    .map-legend-dot.charging {
+    .map-legend-icon svg {
+      display: block;
+      width: 11px;
+      height: 11px;
+    }
+
+    .map-legend-icon.start,
+    .map-legend-icon.charging {
       background: var(--tm-teal);
     }
 
-    .map-legend-dot.refueling {
+    .map-legend-icon.end,
+    .map-legend-icon.refueling {
       background: var(--tm-blue);
     }
 
-    .map-legend-dot.stop {
+    .map-legend-icon.charging_refueling {
+      background: linear-gradient(135deg, var(--tm-teal), var(--tm-blue));
+    }
+
+    .map-legend-icon.stop {
+      width: 14px;
+      height: 14px;
       background: #64748b;
+    }
+
+    .map-legend-icon.stop svg {
+      width: 7px;
+      height: 7px;
     }
 
     .tm-map-marker {
@@ -36030,10 +36110,27 @@ var _X = he`
 		return fX[this.language];
 	}
 	connectedCallback() {
-		super.connectedCallback(), window.addEventListener("keydown", this._handleKeydown), this._hasRendered && this.requestUpdate();
+		super.connectedCallback(), window.addEventListener("keydown", this._handleKeydown), document.addEventListener("fullscreenchange", this._handleFullscreenChange), this._hasRendered && this.requestUpdate();
 	}
 	disconnectedCallback() {
-		window.removeEventListener("keydown", this._handleKeydown), this._destroyMap(), super.disconnectedCallback();
+		window.removeEventListener("keydown", this._handleKeydown), document.removeEventListener("fullscreenchange", this._handleFullscreenChange), (this._mapExpanded === !0 || this._isNativeFullscreen()) && (this._mapExpanded = !1, this._isNativeFullscreen() && document.exitFullscreen().catch(() => void 0)), this._destroyMap(), super.disconnectedCallback();
+	}
+	_isNativeFullscreen() {
+		let e = this.renderRoot instanceof ShadowRoot ? this.renderRoot.fullscreenElement : null;
+		return !!(document.fullscreenElement || e);
+	}
+	_enterMapFullscreen() {
+		let e = this.renderRoot.querySelector(".map-frame");
+		this._mapExpanded = !0, e && typeof e.requestFullscreen == "function" && e.requestFullscreen().catch(() => {});
+	}
+	async _exitMapFullscreen() {
+		if (this._isNativeFullscreen()) try {
+			await document.exitFullscreen();
+		} catch {}
+		this._mapExpanded = !1;
+	}
+	async _toggleMapFullscreen() {
+		this._mapExpanded === !0 ? await this._exitMapFullscreen() : this._enterMapFullscreen();
 	}
 	updated(e) {
 		super.updated(e), this._hasRendered = !0, e.has("hass") && this.hass !== void 0 && (this._vehiclesRequested || (this._vehiclesRequested = !0, this._loadVehicles()), this._mapSettingsRequested || (this._mapSettingsRequested = !0, this._loadMapSettings())), this._syncMap();
@@ -36727,8 +36824,35 @@ var _X = he`
 		};
 	}
 	_renderMap() {
-		let e = this.copy, t = this._journeys ?? [], n = this._mapJourney, r = this._mapLoading === !0 || this._journeysLoading === !0 && !n;
-		return A`
+		let e = this.copy, t = this._journeys ?? [], n = this._mapJourney, r = this._mapLoading === !0 || this._journeysLoading === !0 && !n, i = this._buildMapData(n), a = new Set((i?.markers ?? []).map((e) => e.icon)), o = [];
+		return (i?.lines.length ?? 0) > 0 && o.push({
+			key: "route",
+			label: e.mapLegendGps
+		}), a.has("start") && o.push({
+			key: "start",
+			label: e.mapStart,
+			icon: yX
+		}), a.has("end") && o.push({
+			key: "end",
+			label: e.mapEnd,
+			icon: bX
+		}), a.has("charging") && o.push({
+			key: "charging",
+			label: e.tripStopCharging,
+			icon: xX
+		}), a.has("refueling") && o.push({
+			key: "refueling",
+			label: e.tripStopRefueling,
+			icon: SX
+		}), a.has("charging_refueling") && o.push({
+			key: "charging_refueling",
+			label: e.tripStopBoth,
+			icon: xX
+		}), a.has("stop") && o.push({
+			key: "stop",
+			label: e.tripStopLabel,
+			icon: CX
+		}), A`
       <div class="map-wrap">
         <div class="map-frame ${this._mapExpanded === !0 ? "expanded" : ""}">
           <div
@@ -36743,9 +36867,7 @@ var _X = he`
             aria-label=${this._mapExpanded === !0 ? e.mapCollapse : e.mapExpand}
             title=${this._mapExpanded === !0 ? e.mapCollapse : e.mapExpand}
             aria-pressed=${this._mapExpanded === !0 ? "true" : "false"}
-            @click=${() => {
-			this._mapExpanded = this._mapExpanded !== !0;
-		}}
+            @click=${() => void this._toggleMapFullscreen()}
           >
             ${this._mapExpanded === !0 ? vX : _X}
           </button>
@@ -36761,20 +36883,20 @@ var _X = he`
                 </div>
               ` : j}
         </div>
-        <div class="map-legend" aria-hidden="true">
-          <span class="map-legend-item">
-            <span class="map-legend-line"></span>${e.mapLegendGps}
-          </span>
-          <span class="map-legend-item">
-            <span class="map-legend-dot charging"></span>${e.tripStopCharging}
-          </span>
-          <span class="map-legend-item">
-            <span class="map-legend-dot refueling"></span>${e.tripStopRefueling}
-          </span>
-          <span class="map-legend-item">
-            <span class="map-legend-dot stop"></span>${e.tripStopLabel}
-          </span>
-        </div>
+        ${o.length > 0 ? A`
+              <div class="map-legend">
+                ${o.map((e) => A`
+                    <span class="map-legend-item">
+                      ${e.key === "route" ? A`<span class="map-legend-line"></span>` : A`<span
+                            class="map-legend-icon ${e.key}"
+                            aria-hidden="true"
+                            >${e.icon}</span
+                          >`}
+                      <span>${e.label}</span>
+                    </span>
+                  `)}
+              </div>
+            ` : j}
       </div>
     `;
 	}
@@ -37065,5 +37187,5 @@ var _X = he`
     `;
 	}
 };
-customElements.get("tourmetry-panel") || customElements.define("tourmetry-panel", yX);
-export { yX as TourmetryPanel };
+customElements.get("tourmetry-panel") || customElements.define("tourmetry-panel", wX);
+export { wX as TourmetryPanel };

@@ -296,7 +296,7 @@ interface Copy {
 }
 
 const REPOSITORY_URL = "https://github.com/tourmetry/ha-tourmetry";
-const DEFAULT_VERSION = "0.4.2";
+const DEFAULT_VERSION = "0.4.3";
 const JOURNEY_PAGE_SIZE = 20;
 const JOURNEY_MAX_PAGE_SIZE = 200;
 const STOP_NOTABLE_MIN_DURATION_S = 240;
@@ -654,6 +654,36 @@ const closeIcon = svg`
   </svg>
 `;
 
+const startMarkerIcon = svg`
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="12" cy="12" r="7" fill="currentColor"></circle>
+  </svg>
+`;
+
+const endMarkerIcon = svg`
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="12" cy="12" r="6" fill="none" stroke="currentColor" stroke-width="3"></circle>
+  </svg>
+`;
+
+const chargingMarkerIcon = svg`
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M13 2 5 14h6l-1 8 8-12h-6l1-8Z" fill="currentColor"></path>
+  </svg>
+`;
+
+const refuelingMarkerIcon = svg`
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M12 2C8.5 7.5 5 11 5 15a7 7 0 0 0 14 0c0-4-3.5-7.5-7-13Z" fill="currentColor"></path>
+  </svg>
+`;
+
+const stopMarkerIcon = svg`
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="12" cy="12" r="5" fill="currentColor"></circle>
+  </svg>
+`;
+
 export class TourmetryPanel extends LitElement {
   static properties = {
     hass: { attribute: false },
@@ -725,6 +755,12 @@ export class TourmetryPanel extends LitElement {
 
   private readonly _handleKeydown = (event: KeyboardEvent): void => {
     if (event.key === "Escape" && this._mapExpanded === true) {
+      void this._exitMapFullscreen();
+    }
+  };
+
+  private readonly _handleFullscreenChange = (): void => {
+    if (this._mapExpanded === true && !this._isNativeFullscreen()) {
       this._mapExpanded = false;
     }
   };
@@ -1843,13 +1879,23 @@ export class TourmetryPanel extends LitElement {
       background: #e8eef1;
     }
 
-    .map-frame.expanded {
+    .map-frame.expanded,
+    .map-frame:fullscreen {
       position: fixed;
-      inset: 16px;
+      inset: 0;
       z-index: 1000;
-      height: auto;
-      border-radius: 20px;
-      box-shadow: 0 24px 64px rgba(15, 23, 42, 0.35);
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      margin: 0;
+      border: 0;
+      border-radius: 0;
+      background: #e8eef1;
+      box-shadow: none;
+    }
+
+    .map-frame:fullscreen::backdrop {
+      background: #0f172a;
     }
 
     .map-expand-button {
@@ -1884,15 +1930,38 @@ export class TourmetryPanel extends LitElement {
       background: var(--tm-teal-soft);
     }
 
-    .map-frame.expanded .map-expand-button {
-      top: 14px;
-      left: 14px;
+    .map-frame.expanded .map-expand-button,
+    .map-frame:fullscreen .map-expand-button {
+      top: calc(env(safe-area-inset-top, 0px) + 14px);
+      left: calc(env(safe-area-inset-left, 0px) + 14px);
       z-index: 20;
       width: 42px;
       height: 42px;
       border-color: color-mix(in srgb, var(--tm-border) 70%, #64748b);
       background: var(--card-background-color, #ffffff);
       box-shadow: 0 6px 20px rgba(15, 23, 42, 0.3);
+    }
+
+    .map-frame.expanded .maplibregl-ctrl-top-right,
+    .map-frame:fullscreen .maplibregl-ctrl-top-right {
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-right: env(safe-area-inset-right, 0px);
+    }
+
+    .map-frame.expanded .maplibregl-ctrl-bottom-right,
+    .map-frame:fullscreen .maplibregl-ctrl-bottom-right {
+      padding-right: env(safe-area-inset-right, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    .map-frame.expanded .map-chip,
+    .map-frame:fullscreen .map-chip {
+      top: calc(env(safe-area-inset-top, 0px) + 12px);
+    }
+
+    .map-frame.expanded .map-fallback-note,
+    .map-frame:fullscreen .map-fallback-note {
+      bottom: calc(env(safe-area-inset-bottom, 0px) + 36px);
     }
 
     .map-canvas {
@@ -1973,23 +2042,47 @@ export class TourmetryPanel extends LitElement {
       background: var(--tm-teal);
     }
 
-    .map-legend-dot {
-      display: inline-block;
-      width: 9px;
-      height: 9px;
+    .map-legend-icon {
+      display: grid;
+      place-items: center;
+      width: 18px;
+      height: 18px;
+      flex: none;
       border-radius: 50%;
+      background: #64748b;
+      color: #ffffff;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
     }
 
-    .map-legend-dot.charging {
+    .map-legend-icon svg {
+      display: block;
+      width: 11px;
+      height: 11px;
+    }
+
+    .map-legend-icon.start,
+    .map-legend-icon.charging {
       background: var(--tm-teal);
     }
 
-    .map-legend-dot.refueling {
+    .map-legend-icon.end,
+    .map-legend-icon.refueling {
       background: var(--tm-blue);
     }
 
-    .map-legend-dot.stop {
+    .map-legend-icon.charging_refueling {
+      background: linear-gradient(135deg, var(--tm-teal), var(--tm-blue));
+    }
+
+    .map-legend-icon.stop {
+      width: 14px;
+      height: 14px;
       background: #64748b;
+    }
+
+    .map-legend-icon.stop svg {
+      width: 7px;
+      height: 7px;
     }
 
     .tm-map-marker {
@@ -2204,6 +2297,7 @@ export class TourmetryPanel extends LitElement {
   connectedCallback(): void {
     super.connectedCallback();
     window.addEventListener("keydown", this._handleKeydown);
+    document.addEventListener("fullscreenchange", this._handleFullscreenChange);
     if (this._hasRendered) {
       this.requestUpdate();
     }
@@ -2211,8 +2305,57 @@ export class TourmetryPanel extends LitElement {
 
   disconnectedCallback(): void {
     window.removeEventListener("keydown", this._handleKeydown);
+    document.removeEventListener(
+      "fullscreenchange",
+      this._handleFullscreenChange,
+    );
+    if (this._mapExpanded === true || this._isNativeFullscreen()) {
+      this._mapExpanded = false;
+      if (this._isNativeFullscreen()) {
+        void document.exitFullscreen().catch(() => undefined);
+      }
+    }
     this._destroyMap();
     super.disconnectedCallback();
+  }
+
+  private _isNativeFullscreen(): boolean {
+    const shadowFullscreen =
+      this.renderRoot instanceof ShadowRoot
+        ? this.renderRoot.fullscreenElement
+        : null;
+    return Boolean(document.fullscreenElement || shadowFullscreen);
+  }
+
+  private _enterMapFullscreen(): void {
+    const frame =
+      this.renderRoot.querySelector<HTMLElement>(".map-frame");
+    this._mapExpanded = true;
+    if (!frame || typeof frame.requestFullscreen !== "function") {
+      return;
+    }
+    frame.requestFullscreen().catch(() => {
+      // CSS full-viewport overlay remains active as fallback.
+    });
+  }
+
+  private async _exitMapFullscreen(): Promise<void> {
+    if (this._isNativeFullscreen()) {
+      try {
+        await document.exitFullscreen();
+      } catch {
+        // The state below still closes the fallback overlay.
+      }
+    }
+    this._mapExpanded = false;
+  }
+
+  private async _toggleMapFullscreen(): Promise<void> {
+    if (this._mapExpanded === true) {
+      await this._exitMapFullscreen();
+    } else {
+      this._enterMapFullscreen();
+    }
   }
 
   protected updated(changedProperties: PropertyValues): void {
@@ -3737,6 +3880,56 @@ export class TourmetryPanel extends LitElement {
     const loading =
       this._mapLoading === true ||
       (this._journeysLoading === true && !mapJourney);
+    const mapData = this._buildMapData(mapJourney);
+    const legendIcons = new Set(
+      (mapData?.markers ?? []).map((marker) => marker.icon),
+    );
+    const legend: { key: string; label: string; icon?: unknown }[] = [];
+    if ((mapData?.lines.length ?? 0) > 0) {
+      legend.push({ key: "route", label: copy.mapLegendGps });
+    }
+    if (legendIcons.has("start")) {
+      legend.push({
+        key: "start",
+        label: copy.mapStart,
+        icon: startMarkerIcon,
+      });
+    }
+    if (legendIcons.has("end")) {
+      legend.push({
+        key: "end",
+        label: copy.mapEnd,
+        icon: endMarkerIcon,
+      });
+    }
+    if (legendIcons.has("charging")) {
+      legend.push({
+        key: "charging",
+        label: copy.tripStopCharging,
+        icon: chargingMarkerIcon,
+      });
+    }
+    if (legendIcons.has("refueling")) {
+      legend.push({
+        key: "refueling",
+        label: copy.tripStopRefueling,
+        icon: refuelingMarkerIcon,
+      });
+    }
+    if (legendIcons.has("charging_refueling")) {
+      legend.push({
+        key: "charging_refueling",
+        label: copy.tripStopBoth,
+        icon: chargingMarkerIcon,
+      });
+    }
+    if (legendIcons.has("stop")) {
+      legend.push({
+        key: "stop",
+        label: copy.tripStopLabel,
+        icon: stopMarkerIcon,
+      });
+    }
     return html`
       <div class="map-wrap">
         <div class="map-frame ${this._mapExpanded === true ? "expanded" : ""}">
@@ -3756,9 +3949,7 @@ export class TourmetryPanel extends LitElement {
               ? copy.mapCollapse
               : copy.mapExpand}
             aria-pressed=${this._mapExpanded === true ? "true" : "false"}
-            @click=${() => {
-              this._mapExpanded = this._mapExpanded !== true;
-            }}
+            @click=${() => void this._toggleMapFullscreen()}
           >
             ${this._mapExpanded === true ? closeIcon : expandIcon}
           </button>
@@ -3782,22 +3973,26 @@ export class TourmetryPanel extends LitElement {
               `
             : nothing}
         </div>
-        <div class="map-legend" aria-hidden="true">
-          <span class="map-legend-item">
-            <span class="map-legend-line"></span>${copy.mapLegendGps}
-          </span>
-          <span class="map-legend-item">
-            <span class="map-legend-dot charging"></span>${copy
-              .tripStopCharging}
-          </span>
-          <span class="map-legend-item">
-            <span class="map-legend-dot refueling"></span>${copy
-              .tripStopRefueling}
-          </span>
-          <span class="map-legend-item">
-            <span class="map-legend-dot stop"></span>${copy.tripStopLabel}
-          </span>
-        </div>
+        ${legend.length > 0
+          ? html`
+              <div class="map-legend">
+                ${legend.map(
+                  (item) => html`
+                    <span class="map-legend-item">
+                      ${item.key === "route"
+                        ? html`<span class="map-legend-line"></span>`
+                        : html`<span
+                            class="map-legend-icon ${item.key}"
+                            aria-hidden="true"
+                            >${item.icon}</span
+                          >`}
+                      <span>${item.label}</span>
+                    </span>
+                  `,
+                )}
+              </div>
+            `
+          : nothing}
       </div>
     `;
   }
