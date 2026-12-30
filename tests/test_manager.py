@@ -533,6 +533,55 @@ def test_manual_split_leg_at_stop_and_persistence() -> None:
     assert reloaded["journeys"][0]["previous_stop"]["id"] == stop["id"]
 
 
+def test_merged_manual_point_split_has_no_phantom_stop() -> None:
+    data = {
+        ROLE_TRACKER: [
+            _tracker_point(_at(0), 50.0),
+            _tracker_point(_at(5), 50.01),
+            _tracker_point(_at(10), 50.02),
+            _tracker_point(_at(15), 50.03),
+            _tracker_point(_at(20), 50.04),
+        ],
+        ROLE_ODOMETER: [
+            _value_point(_at(0), 100.0),
+            _value_point(_at(5), 101.0),
+            _value_point(_at(10), 102.0),
+            _value_point(_at(15), 103.0),
+            _value_point(_at(20), 104.0),
+        ],
+        ROLE_BATTERY_LEVEL: [
+            _value_point(_at(0), 90.0),
+            _value_point(_at(5), 88.0),
+            _value_point(_at(10), 86.0),
+            _value_point(_at(15), 84.0),
+            _value_point(_at(20), 82.0),
+        ],
+    }
+    manager, _ = _manager(client=FakeClient(data))
+    asyncio.run(manager.async_load())
+    asyncio.run(manager.async_sync_vehicle("vehicle-1", days=1, now=NOW))
+    journey = manager.list_journeys("vehicle-1")["journeys"][0]
+    leg = manager.get_journey(journey["id"])["legs"][0]
+
+    created = asyncio.run(
+        manager.async_split_leg(journey["id"], leg["id"], split_at=_at(11).isoformat())
+    )
+    left, right = created
+    assert left["end"] == _at(10).isoformat()
+    assert right["start"] == _at(15).isoformat()
+    listed = sorted(
+        manager.list_journeys("vehicle-1")["journeys"],
+        key=lambda item: item["start"],
+    )
+    assert listed[1]["previous_stop"] is None
+
+    merged = asyncio.run(manager.async_merge_journeys([left["id"], right["id"]]))
+    assert merged["stops"] == []
+    assert len(merged["legs"]) == 2
+    assert merged["total_duration_s"] == 20 * 60
+    assert merged["driving_duration_s"] == 15 * 60
+
+
 def test_manual_split_leg_at_timestamp() -> None:
     data = {
         ROLE_TRACKER: [

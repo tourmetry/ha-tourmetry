@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-30
+
+### Added
+
+- Trip details now expand inline directly below the clicked trip in an accordion; clicking the same trip closes it again, and loading/errors and action status appear inside the expanded card
+
+### Fixed
+
+- Stop rows between trips and merged legs are only shown for actual detected stop records; the generic gap-based fallback was removed so manual point splits no longer create phantom stops when the GPS sample gap is several minutes long
+
+### Changed
+
+- README documents inline details and the stop-row visibility rules
+
 ## [0.3.0] - 2026-12-30
 
 ### Added

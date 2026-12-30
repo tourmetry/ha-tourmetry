@@ -511,7 +511,7 @@ X = globalThis, Z = class extends y {
 };
 Z._$litElement$ = !0, Z.finalized = !0, X.litElementHydrateSupport?.({ LitElement: Z }), (0, X.litElementPolyfillSupport)?.({ LitElement: Z }), (X.litElementVersions ??= []).push("4.2.2");
 // src/tourmetry-panel.ts
-var tt = "https://github.com/tourmetry/ha-tourmetry", nt = "0.3.0", Q = 20, rt = 200, it = 240, at = {
+var tt = "https://github.com/tourmetry/ha-tourmetry", nt = "0.3.1", Q = 20, rt = 200, it = 240, at = {
 	de: {
 		menuLabel: "Menü öffnen",
 		eyebrow: "Home Assistant Integration · Meilenstein 2.1",
@@ -1412,6 +1412,11 @@ var tt = "https://github.com/tourmetry/ha-tourmetry", nt = "0.3.0", Q = 20, rt =
       gap: 8px;
     }
 
+    .journey-entry {
+      display: grid;
+      gap: 8px;
+    }
+
     .journey-item {
       display: flex;
       flex-wrap: wrap;
@@ -1505,9 +1510,18 @@ var tt = "https://github.com/tourmetry/ha-tourmetry", nt = "0.3.0", Q = 20, rt =
     }
 
     .trip-detail {
-      margin-top: 18px;
-      padding-top: 18px;
-      border-top: 1px solid var(--tm-border);
+      padding: 14px 16px 16px;
+      border: 1px solid var(--tm-border);
+      border-radius: 14px;
+      background: color-mix(
+        in srgb,
+        var(--primary-background-color, #f3f6f8) 38%,
+        transparent
+      );
+    }
+
+    .trip-detail > .trips-status {
+      margin: 0 0 10px;
     }
 
     .trip-detail-head {
@@ -1952,7 +1966,7 @@ var tt = "https://github.com/tourmetry/ha-tourmetry", nt = "0.3.0", Q = 20, rt =
 			if (r !== this._journeysRequestId || this._selectedVehicleId !== e) return;
 			if (t?.error) throw Error(t.error);
 			let a = Array.isArray(t?.journeys) ? t.journeys : [], o = typeof t?.total == "number" ? t.total : a.length;
-			this._journeys = a, this._journeysTotal = o, this._journeysHasMore = typeof t?.has_more == "boolean" ? t.has_more : a.length < o, this._lastSync = t?.last_sync ?? null, this._syncError = !1, this._selectedJourneyId && !a.some((e) => e.id === this._selectedJourneyId) && (this._selectedJourneyId = void 0, this._journeyDetail = void 0, this._journeyDetailError = !1);
+			this._journeys = a, this._journeysTotal = o, this._journeysHasMore = typeof t?.has_more == "boolean" ? t.has_more : a.length < o, this._lastSync = t?.last_sync ?? null, this._syncError = !1, this._selectedJourneyId && !a.some((e) => e.id === this._selectedJourneyId) && (this._selectedJourneyId = void 0, this._journeyDetail = void 0, this._journeyDetailLoading = !1, this._journeyDetailError = !1);
 		} catch {
 			a = !0, r === this._journeysRequestId && this._selectedVehicleId === e && (this._journeysError = !0);
 		} finally {
@@ -1998,8 +2012,11 @@ var tt = "https://github.com/tourmetry/ha-tourmetry", nt = "0.3.0", Q = 20, rt =
 		}
 		n && this._selectedVehicleId === e && (await this._refreshJourneys(e), this._selectedJourneyId && await this._loadJourneyDetail(this._selectedJourneyId));
 	}
+	async _toggleJourneyDetail(e) {
+		this._journeyActionRunning !== !0 && this._syncRunning !== !0 && (this._selectedJourneyId === e ? (this._selectedJourneyId = void 0, this._journeyDetail = void 0, this._journeyDetailLoading = !1, this._journeyDetailError = !1, this._journeyActionError = !1, this._splitPointLegId = void 0, this._splitPointValue = void 0) : await this._loadJourneyDetail(e));
+	}
 	async _loadJourneyDetail(e) {
-		this._selectedJourneyId = e, this._journeyDetailLoading = !0, this._journeyDetailError = !1, this._journeyActionError = !1;
+		this._selectedJourneyId = e, this._journeyDetailLoading = !0, this._journeyDetailError = !1, this._journeyActionError = !1, this._splitPointLegId = void 0, this._splitPointValue = void 0;
 		let t = this.hass?.callApi;
 		if (typeof t != "function") this._journeyDetailLoading = !1, this._journeyDetailError = !0;
 		else try {
@@ -2306,10 +2323,27 @@ var tt = "https://github.com/tourmetry/ha-tourmetry", nt = "0.3.0", Q = 20, rt =
       ${this._renderPreview()}
     `;
 	}
+	_renderExpandedJourney(e) {
+		let t = this.copy, n = this._journeyDetail;
+		return this._journeyDetailLoading === !0 && n?.id !== e ? z`
+        <div class="trip-detail">
+          ${this._journeyActionRunning === !0 ? z`<p class="trips-status">${t.tripActionRunning}</p>` : H}
+          <p class="trips-status">${t.tripsLoading}</p>
+        </div>
+      ` : this._journeyDetailError === !0 ? z`
+        <div class="trip-detail">
+          <p class="trips-status trips-error">${t.tripsError}</p>
+        </div>
+      ` : n?.id === e ? this._renderJourneyDetail(n) : H;
+	}
 	_renderJourneyDetail(e) {
 		let t = this.copy, n = e.previous_journey_id ?? this._neighborJourney(-1)?.id ?? null, r = e.next_journey_id ?? this._neighborJourney(1)?.id ?? null, i = [...e.legs ?? []].sort((e, t) => e.start.localeCompare(t.start)), a = e.stops ?? [], o = [...new Set(e.quality ?? [])].map((e) => t.tripQualityLabels[e] ?? e), s = this._journeyShowsElectric(e), c = this._journeyShowsFuel(e), l = this._journeyActionRunning === !0 || this._syncRunning === !0, u = n !== null || r !== null, d = e.merged === !0 || i.length > 1;
 		return z`
       <div class="trip-detail">
+        ${this._journeyActionRunning === !0 ? z`<p class="trips-status">${t.tripActionRunning}</p>` : H}
+        ${this._journeyActionError === !0 ? z`<p class="trips-status trips-error">
+              ${t.tripActionError}
+            </p>` : H}
         <div class="trip-detail-head">
           <div>
             <h3>${this._formatJourneyRange(e)}</h3>
@@ -2529,14 +2563,14 @@ var tt = "https://github.com/tourmetry/ha-tourmetry", nt = "0.3.0", Q = 20, rt =
     `;
 	}
 	_renderJourneys() {
-		let e = this.copy, t = this._selectedVehicleId, n = this._journeys ?? [], r = this._journeyDetail, i = this._syncRunning === !0 || this._journeyActionRunning === !0, a = z`
+		let e = this.copy, t = this._selectedVehicleId, n = this._journeys ?? [], r = this._syncRunning === !0 || this._journeyActionRunning === !0, i = this._selectedJourneyId !== void 0 && n.some((e) => e.id === this._selectedJourneyId), a = z`
       <div class="trips-head">
         <p>${e.tripsHint}</p>
         ${t ? z`
               <button
                 class="ghost-button"
                 type="button"
-                ?disabled=${i}
+                ?disabled=${r}
                 @click=${() => void this._syncVehicle(t)}
               >
                 ${e.tripsSync}
@@ -2605,53 +2639,56 @@ var tt = "https://github.com/tourmetry/ha-tourmetry", nt = "0.3.0", Q = 20, rt =
                   ${t.journeys.map((t) => {
 			let n = this._selectedJourneyId === t.id, r = t.previous_stop;
 			return z`
-                      <button
-                        class="journey-item ${n ? "selected" : ""}"
-                        type="button"
-                        aria-pressed=${n ? "true" : "false"}
-                        @click=${() => void this._loadJourneyDetail(t.id)}
-                      >
-                        <span class="journey-main">
-                          <span class="journey-time"
-                            >${this._formatTime(t.start)} –
-                            ${this._formatTime(t.end)}</span
-                          >
-                          <span class="journey-meta">
-                            <span
-                              >${e.tripLegs(t.legs?.length ?? 1)}</span
+                      <div class="journey-entry">
+                        <button
+                          class="journey-item ${n ? "selected" : ""}"
+                          type="button"
+                          aria-expanded=${n ? "true" : "false"}
+                          @click=${() => void this._toggleJourneyDetail(t.id)}
+                        >
+                          <span class="journey-main">
+                            <span class="journey-time"
+                              >${this._formatTime(t.start)} –
+                              ${this._formatTime(t.end)}</span
                             >
-                            ${t.merged ? z`<span class="journey-badge"
-                                  >${e.tripMergedBadge}</span
-                                >` : H}
+                            <span class="journey-meta">
+                              <span
+                                >${e.tripLegs(t.legs?.length ?? 1)}</span
+                              >
+                              ${t.merged ? z`<span class="journey-badge"
+                                    >${e.tripMergedBadge}</span
+                                  >` : H}
+                            </span>
                           </span>
-                        </span>
-                        <span class="journey-metrics">
-                          <span class="journey-metric">
-                            <span class="journey-metric-label"
-                              >${e.tripDistance}</span
-                            >
-                            <span class="journey-metric-value"
-                              >${this._formatDistance(t.distance_m)}</span
-                            >
+                          <span class="journey-metrics">
+                            <span class="journey-metric">
+                              <span class="journey-metric-label"
+                                >${e.tripDistance}</span
+                              >
+                              <span class="journey-metric-value"
+                                >${this._formatDistance(t.distance_m)}</span
+                              >
+                            </span>
+                            <span class="journey-metric">
+                              <span class="journey-metric-label"
+                                >${e.tripTotalDuration}</span
+                              >
+                              <span class="journey-metric-value"
+                                >${this._formatDuration(t.total_duration_s)}</span
+                              >
+                            </span>
+                            <span class="journey-metric">
+                              <span class="journey-metric-label"
+                                >${e.tripConsumption}</span
+                              >
+                              <span class="journey-metric-value"
+                                >${this._journeyConsumption(t)}</span
+                              >
+                            </span>
                           </span>
-                          <span class="journey-metric">
-                            <span class="journey-metric-label"
-                              >${e.tripTotalDuration}</span
-                            >
-                            <span class="journey-metric-value"
-                              >${this._formatDuration(t.total_duration_s)}</span
-                            >
-                          </span>
-                          <span class="journey-metric">
-                            <span class="journey-metric-label"
-                              >${e.tripConsumption}</span
-                            >
-                            <span class="journey-metric-value"
-                              >${this._journeyConsumption(t)}</span
-                            >
-                          </span>
-                        </span>
-                      </button>
+                        </button>
+                        ${n ? this._renderExpandedJourney(t.id) : H}
+                      </div>
                       ${r ? z`
                             <div
                               class="day-stop-row ${this._stopKindClass(r)}"
@@ -2676,6 +2713,12 @@ var tt = "https://github.com/tourmetry/ha-tourmetry", nt = "0.3.0", Q = 20, rt =
             `)}
         </div>
 
+        ${this._selectedJourneyId && !i ? z`
+              <div class="journey-entry">
+                ${this._renderExpandedJourney(this._selectedJourneyId)}
+              </div>
+            ` : H}
+
         ${this._journeysHasMore === !0 ? z`
               <div class="trips-more">
                 <button
@@ -2688,14 +2731,6 @@ var tt = "https://github.com/tourmetry/ha-tourmetry", nt = "0.3.0", Q = 20, rt =
                 </button>
               </div>
             ` : H}
-
-        ${this._journeyActionRunning === !0 ? z`<p class="trips-status">${e.tripActionRunning}</p>` : H}
-        ${this._journeyActionError === !0 ? z`<p class="trips-status trips-error">
-              ${e.tripActionError}
-            </p>` : H}
-        ${this._selectedJourneyId ? this._journeyDetailLoading === !0 && r?.id !== this._selectedJourneyId ? z`<p class="trips-status">${e.tripsLoading}</p>` : this._journeyDetailError === !0 ? z`<p class="trips-status trips-error">
-                  ${e.tripsError}
-                </p>` : r?.id === this._selectedJourneyId ? this._renderJourneyDetail(r) : H : H}
       </div>
     `;
 	}

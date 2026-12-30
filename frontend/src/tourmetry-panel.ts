@@ -259,7 +259,7 @@ interface Copy {
 }
 
 const REPOSITORY_URL = "https://github.com/tourmetry/ha-tourmetry";
-const DEFAULT_VERSION = "0.3.0";
+const DEFAULT_VERSION = "0.3.1";
 const JOURNEY_PAGE_SIZE = 20;
 const JOURNEY_MAX_PAGE_SIZE = 200;
 const STOP_NOTABLE_MIN_DURATION_S = 240;
@@ -1232,6 +1232,11 @@ export class TourmetryPanel extends LitElement {
       gap: 8px;
     }
 
+    .journey-entry {
+      display: grid;
+      gap: 8px;
+    }
+
     .journey-item {
       display: flex;
       flex-wrap: wrap;
@@ -1325,9 +1330,18 @@ export class TourmetryPanel extends LitElement {
     }
 
     .trip-detail {
-      margin-top: 18px;
-      padding-top: 18px;
-      border-top: 1px solid var(--tm-border);
+      padding: 14px 16px 16px;
+      border: 1px solid var(--tm-border);
+      border-radius: 14px;
+      background: color-mix(
+        in srgb,
+        var(--primary-background-color, #f3f6f8) 38%,
+        transparent
+      );
+    }
+
+    .trip-detail > .trips-status {
+      margin: 0 0 10px;
     }
 
     .trip-detail-head {
@@ -1880,6 +1894,7 @@ export class TourmetryPanel extends LitElement {
       ) {
         this._selectedJourneyId = undefined;
         this._journeyDetail = undefined;
+        this._journeyDetailLoading = false;
         this._journeyDetailError = false;
       }
     } catch {
@@ -2025,11 +2040,30 @@ export class TourmetryPanel extends LitElement {
     }
   }
 
+  private async _toggleJourneyDetail(journeyId: string): Promise<void> {
+    if (this._journeyActionRunning === true || this._syncRunning === true) {
+      return;
+    }
+    if (this._selectedJourneyId === journeyId) {
+      this._selectedJourneyId = undefined;
+      this._journeyDetail = undefined;
+      this._journeyDetailLoading = false;
+      this._journeyDetailError = false;
+      this._journeyActionError = false;
+      this._splitPointLegId = undefined;
+      this._splitPointValue = undefined;
+      return;
+    }
+    await this._loadJourneyDetail(journeyId);
+  }
+
   private async _loadJourneyDetail(journeyId: string): Promise<void> {
     this._selectedJourneyId = journeyId;
     this._journeyDetailLoading = true;
     this._journeyDetailError = false;
     this._journeyActionError = false;
+    this._splitPointLegId = undefined;
+    this._splitPointValue = undefined;
 
     const callApi = this.hass?.callApi;
     if (typeof callApi !== "function") {
@@ -2721,6 +2755,32 @@ export class TourmetryPanel extends LitElement {
     `;
   }
 
+  private _renderExpandedJourney(journeyId: string) {
+    const copy = this.copy;
+    const detail = this._journeyDetail;
+    if (this._journeyDetailLoading === true && detail?.id !== journeyId) {
+      return html`
+        <div class="trip-detail">
+          ${this._journeyActionRunning === true
+            ? html`<p class="trips-status">${copy.tripActionRunning}</p>`
+            : nothing}
+          <p class="trips-status">${copy.tripsLoading}</p>
+        </div>
+      `;
+    }
+    if (this._journeyDetailError === true) {
+      return html`
+        <div class="trip-detail">
+          <p class="trips-status trips-error">${copy.tripsError}</p>
+        </div>
+      `;
+    }
+    if (detail?.id === journeyId) {
+      return this._renderJourneyDetail(detail);
+    }
+    return nothing;
+  }
+
   private _renderJourneyDetail(journey: JourneyDetailResponse) {
     const copy = this.copy;
     const previousId =
@@ -2745,6 +2805,14 @@ export class TourmetryPanel extends LitElement {
 
     return html`
       <div class="trip-detail">
+        ${this._journeyActionRunning === true
+          ? html`<p class="trips-status">${copy.tripActionRunning}</p>`
+          : nothing}
+        ${this._journeyActionError === true
+          ? html`<p class="trips-status trips-error">
+              ${copy.tripActionError}
+            </p>`
+          : nothing}
         <div class="trip-detail-head">
           <div>
             <h3>${this._formatJourneyRange(journey)}</h3>
@@ -3033,9 +3101,11 @@ export class TourmetryPanel extends LitElement {
     const copy = this.copy;
     const vehicleId = this._selectedVehicleId;
     const journeys = this._journeys ?? [];
-    const detail = this._journeyDetail;
     const syncBusy =
       this._syncRunning === true || this._journeyActionRunning === true;
+    const selectedInList =
+      this._selectedJourneyId !== undefined &&
+      journeys.some((journey) => journey.id === this._selectedJourneyId);
 
     const header = html`
       <div class="trips-head">
@@ -3164,59 +3234,67 @@ export class TourmetryPanel extends LitElement {
                       this._selectedJourneyId === journey.id;
                     const previousStop = journey.previous_stop;
                     return html`
-                      <button
-                        class="journey-item ${selected ? "selected" : ""}"
-                        type="button"
-                        aria-pressed=${selected ? "true" : "false"}
-                        @click=${() => void this._loadJourneyDetail(journey.id)}
-                      >
-                        <span class="journey-main">
-                          <span class="journey-time"
-                            >${this._formatTime(journey.start)} –
-                            ${this._formatTime(journey.end)}</span
-                          >
-                          <span class="journey-meta">
-                            <span
-                              >${copy.tripLegs(
-                                journey.legs?.length ?? 1,
-                              )}</span
+                      <div class="journey-entry">
+                        <button
+                          class="journey-item ${selected ? "selected" : ""}"
+                          type="button"
+                          aria-expanded=${selected ? "true" : "false"}
+                          @click=${() =>
+                            void this._toggleJourneyDetail(journey.id)}
+                        >
+                          <span class="journey-main">
+                            <span class="journey-time"
+                              >${this._formatTime(journey.start)} –
+                              ${this._formatTime(journey.end)}</span
                             >
-                            ${journey.merged
-                              ? html`<span class="journey-badge"
-                                  >${copy.tripMergedBadge}</span
-                                >`
-                              : nothing}
+                            <span class="journey-meta">
+                              <span
+                                >${copy.tripLegs(
+                                  journey.legs?.length ?? 1,
+                                )}</span
+                              >
+                              ${journey.merged
+                                ? html`<span class="journey-badge"
+                                    >${copy.tripMergedBadge}</span
+                                  >`
+                                : nothing}
+                            </span>
                           </span>
-                        </span>
-                        <span class="journey-metrics">
-                          <span class="journey-metric">
-                            <span class="journey-metric-label"
-                              >${copy.tripDistance}</span
-                            >
-                            <span class="journey-metric-value"
-                              >${this._formatDistance(journey.distance_m)}</span
-                            >
+                          <span class="journey-metrics">
+                            <span class="journey-metric">
+                              <span class="journey-metric-label"
+                                >${copy.tripDistance}</span
+                              >
+                              <span class="journey-metric-value"
+                                >${this._formatDistance(
+                                  journey.distance_m,
+                                )}</span
+                              >
+                            </span>
+                            <span class="journey-metric">
+                              <span class="journey-metric-label"
+                                >${copy.tripTotalDuration}</span
+                              >
+                              <span class="journey-metric-value"
+                                >${this._formatDuration(
+                                  journey.total_duration_s,
+                                )}</span
+                              >
+                            </span>
+                            <span class="journey-metric">
+                              <span class="journey-metric-label"
+                                >${copy.tripConsumption}</span
+                              >
+                              <span class="journey-metric-value"
+                                >${this._journeyConsumption(journey)}</span
+                              >
+                            </span>
                           </span>
-                          <span class="journey-metric">
-                            <span class="journey-metric-label"
-                              >${copy.tripTotalDuration}</span
-                            >
-                            <span class="journey-metric-value"
-                              >${this._formatDuration(
-                                journey.total_duration_s,
-                              )}</span
-                            >
-                          </span>
-                          <span class="journey-metric">
-                            <span class="journey-metric-label"
-                              >${copy.tripConsumption}</span
-                            >
-                            <span class="journey-metric-value"
-                              >${this._journeyConsumption(journey)}</span
-                            >
-                          </span>
-                        </span>
-                      </button>
+                        </button>
+                        ${selected
+                          ? this._renderExpandedJourney(journey.id)
+                          : nothing}
+                      </div>
                       ${previousStop
                         ? html`
                             <div
@@ -3248,6 +3326,14 @@ export class TourmetryPanel extends LitElement {
           )}
         </div>
 
+        ${this._selectedJourneyId && !selectedInList
+          ? html`
+              <div class="journey-entry">
+                ${this._renderExpandedJourney(this._selectedJourneyId)}
+              </div>
+            `
+          : nothing}
+
         ${this._journeysHasMore === true
           ? html`
               <div class="trips-more">
@@ -3266,27 +3352,6 @@ export class TourmetryPanel extends LitElement {
                 </button>
               </div>
             `
-          : nothing}
-
-        ${this._journeyActionRunning === true
-          ? html`<p class="trips-status">${copy.tripActionRunning}</p>`
-          : nothing}
-        ${this._journeyActionError === true
-          ? html`<p class="trips-status trips-error">
-              ${copy.tripActionError}
-            </p>`
-          : nothing}
-        ${this._selectedJourneyId
-          ? this._journeyDetailLoading === true &&
-            detail?.id !== this._selectedJourneyId
-            ? html`<p class="trips-status">${copy.tripsLoading}</p>`
-            : this._journeyDetailError === true
-              ? html`<p class="trips-status trips-error">
-                  ${copy.tripsError}
-                </p>`
-              : detail?.id === this._selectedJourneyId
-                ? this._renderJourneyDetail(detail)
-                : nothing
           : nothing}
       </div>
     `;

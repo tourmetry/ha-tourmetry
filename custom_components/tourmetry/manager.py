@@ -95,21 +95,6 @@ def _to_timed_values(points: list[PreviewPoint]) -> list[TimedValue]:
     return result
 
 
-def _generic_stop(start: datetime, end: datetime) -> dict[str, Any]:
-    return {
-        "id": None,
-        "start": start.isoformat(),
-        "end": end.isoformat(),
-        "duration_s": round((end - start).total_seconds(), 1),
-        "kind": STOP_KIND_STOP,
-        "electric_gain_pct": None,
-        "electric_gain_kwh": None,
-        "fuel_gain_pct": None,
-        "fuel_gain_l": None,
-        "charging_power_kw": None,
-    }
-
-
 def _is_notable_stop(stop: dict[str, Any]) -> bool:
     return stop.get("kind") != STOP_KIND_STOP or (
         float(stop.get("duration_s") or 0) >= STOP_NOTABLE_MIN_DURATION_S
@@ -446,19 +431,6 @@ class TourmetryManager:
                     best_duration = duration
         return best
 
-    def _gap_stop(
-        self,
-        stops_map: dict[str, Any],
-        gap_start: datetime,
-        gap_end: datetime,
-    ) -> dict[str, Any] | None:
-        stop = self._find_stop_in_gap(stops_map, gap_start, gap_end)
-        if stop is not None:
-            return stop
-        if (gap_end - gap_start).total_seconds() < STOP_NOTABLE_MIN_DURATION_S:
-            return None
-        return _generic_stop(gap_start, gap_end)
-
     @staticmethod
     def _carrier_totals(
         legs: list[dict[str, Any]],
@@ -506,7 +478,7 @@ class TourmetryManager:
             stop_start = _parse_timestamp(previous["end"])
             stop_end = _parse_timestamp(current["start"])
             if stop_end > stop_start:
-                gap_stop = self._gap_stop(stops_map, stop_start, stop_end)
+                gap_stop = self._find_stop_in_gap(stops_map, stop_start, stop_end)
                 if gap_stop is not None:
                     stops.append(gap_stop)
 
