@@ -511,7 +511,7 @@ X = globalThis, Z = class extends y {
 };
 Z._$litElement$ = !0, Z.finalized = !0, X.litElementHydrateSupport?.({ LitElement: Z }), (0, X.litElementPolyfillSupport)?.({ LitElement: Z }), (X.litElementVersions ??= []).push("4.2.2");
 // src/tourmetry-panel.ts
-var tt = "https://github.com/tourmetry/ha-tourmetry", nt = "0.3.1", Q = 20, rt = 200, it = 240, at = {
+var tt = "https://github.com/tourmetry/ha-tourmetry", nt = "0.3.2", Q = 20, rt = 200, it = 240, at = {
 	de: {
 		menuLabel: "Menü öffnen",
 		eyebrow: "Home Assistant Integration · Meilenstein 2.1",
@@ -597,7 +597,9 @@ var tt = "https://github.com/tourmetry/ha-tourmetry", nt = "0.3.1", Q = 20, rt =
 		tripStopBoth: "Lade- & Tankstopp",
 		tripApprox: "ca.",
 		tripSplitAtStop: "Etappe hier trennen",
-		tripSplitByPoint: "Etappe an einem Punkt trennen",
+		tripSplitLegTitle: "Etappe trennen",
+		tripSplitStopOptions: "Erkannte Stopps",
+		tripSplitByPoint: "Oder an einem Track-Punkt:",
 		tripSplitPointPlaceholder: "Punkt wählen …",
 		tripSplitAtPoint: "An diesem Punkt trennen",
 		tripActionError: "Aktion konnte nicht ausgeführt werden.",
@@ -708,7 +710,9 @@ var tt = "https://github.com/tourmetry/ha-tourmetry", nt = "0.3.1", Q = 20, rt =
 		tripStopBoth: "Charging & refueling stop",
 		tripApprox: "approx.",
 		tripSplitAtStop: "Split leg here",
-		tripSplitByPoint: "Split leg at a point",
+		tripSplitLegTitle: "Split leg",
+		tripSplitStopOptions: "Detected stops",
+		tripSplitByPoint: "Or at a track point:",
 		tripSplitPointPlaceholder: "Choose point …",
 		tripSplitAtPoint: "Split at this point",
 		tripActionError: "Action failed.",
@@ -1714,9 +1718,6 @@ var tt = "https://github.com/tourmetry/ha-tourmetry", nt = "0.3.1", Q = 20, rt =
     .leg-stops {
       display: grid;
       gap: 6px;
-      margin-left: 12px;
-      padding-left: 10px;
-      border-left: 2px solid var(--tm-teal-soft);
     }
 
     .leg-split {
@@ -1730,12 +1731,23 @@ var tt = "https://github.com/tourmetry/ha-tourmetry", nt = "0.3.1", Q = 20, rt =
       font-weight: 650;
     }
 
+    .leg-split-section {
+      margin-top: 10px;
+    }
+
+    .leg-split-label {
+      display: block;
+      margin-bottom: 6px;
+      color: var(--tm-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+    }
+
     .leg-split-controls {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       gap: 8px;
-      margin-top: 8px;
     }
 
     .split-point-select {
@@ -2196,6 +2208,9 @@ var tt = "https://github.com/tourmetry/ha-tourmetry", nt = "0.3.1", Q = 20, rt =
 	_stopKindClass(e) {
 		return e.kind === "charging" || e.kind === "refueling" || e.kind === "charging_refueling" ? e.kind : "stop";
 	}
+	_isServiceStop(e) {
+		return e.kind === "charging" || e.kind === "refueling" || e.kind === "charging_refueling";
+	}
 	_isNotableStop(e) {
 		return e.kind !== void 0 && e.kind !== "stop" || e.duration_s >= it;
 	}
@@ -2470,71 +2485,83 @@ var tt = "https://github.com/tourmetry/ha-tourmetry", nt = "0.3.1", Q = 20, rt =
                           <span>${this._legConsumption(e)}</span>
                         </div>
                       </div>
-                      ${r.length > 0 ? z`
-                            <div class="leg-stops">
-                              ${r.map((n) => z`
-                                  <div
-                                    class="timeline-row stop-row leg-stop-row ${this._stopKindClass(n)}"
-                                  >
-                                    <div class="timeline-main">
-                                      <span class="timeline-kind"
-                                        >${this._stopKindLabel(n)}</span
-                                      >
-                                      <span class="timeline-time"
-                                        >${this._formatStopRange(n)}</span
-                                      >
-                                    </div>
-                                    <div class="timeline-values">
-                                      ${this._stopValues(n).map((e) => z`<span>${e}</span>`)}
-                                      ${n.id ? z`
-                                            <button
-                                              class="ghost-button small-button"
-                                              type="button"
-                                              ?disabled=${l}
-                                              @click=${() => void this._splitLeg(e.id, { stopId: n.id ?? void 0 })}
-                                            >
-                                              ${t.tripSplitAtStop}
-                                            </button>
-                                          ` : H}
-                                    </div>
-                                  </div>
-                                `)}
-                            </div>
-                          ` : H}
-                      ${o.length > 0 ? z`
+                      ${r.length > 0 || o.length > 0 ? z`
                             <details class="leg-split">
-                              <summary>${t.tripSplitByPoint}</summary>
-                              <div class="leg-split-controls">
-                                <select
-                                  class="split-point-select"
-                                  @change=${(t) => this._handleSplitPointChange(e.id, t)}
-                                >
-                                  <option value="">
-                                    ${t.tripSplitPointPlaceholder}
-                                  </option>
-                                  ${o.map((t) => {
+                              <summary>${t.tripSplitLegTitle}</summary>
+                              ${r.length > 0 ? z`
+                                    <div class="leg-split-section">
+                                      <span class="leg-split-label"
+                                        >${t.tripSplitStopOptions}</span
+                                      >
+                                      <div class="leg-stops">
+                                        ${r.map((n) => z`
+                                            <div
+                                              class="timeline-row stop-row leg-stop-row ${this._stopKindClass(n)}"
+                                            >
+                                              <div class="timeline-main">
+                                                <span class="timeline-kind"
+                                                  >${this._stopKindLabel(n)}</span
+                                                >
+                                                <span class="timeline-time"
+                                                  >${this._formatStopRange(n)}</span
+                                                >
+                                              </div>
+                                              <div class="timeline-values">
+                                                ${this._stopValues(n).map((e) => z`<span>${e}</span>`)}
+                                                ${n.id ? z`
+                                                      <button
+                                                        class="ghost-button small-button"
+                                                        type="button"
+                                                        ?disabled=${l}
+                                                        @click=${() => void this._splitLeg(e.id, { stopId: n.id ?? void 0 })}
+                                                      >
+                                                        ${t.tripSplitAtStop}
+                                                      </button>
+                                                    ` : H}
+                                              </div>
+                                            </div>
+                                          `)}
+                                      </div>
+                                    </div>
+                                  ` : H}
+                              ${o.length > 0 ? z`
+                                    <div class="leg-split-section">
+                                      <span class="leg-split-label"
+                                        >${t.tripSplitByPoint}</span
+                                      >
+                                      <div class="leg-split-controls">
+                                        <select
+                                          class="split-point-select"
+                                          @change=${(t) => this._handleSplitPointChange(e.id, t)}
+                                        >
+                                          <option value="">
+                                            ${t.tripSplitPointPlaceholder}
+                                          </option>
+                                          ${o.map((t) => {
 				let n = t[0];
 				return z`
-                                      <option
-                                        value=${n}
-                                        ?selected=${this._splitPointLegId === e.id && this._splitPointValue === n}
-                                      >
-                                        ${this._formatTime(n)} ·
-                                        ${t[1].toFixed(5)},
-                                        ${t[2].toFixed(5)}
-                                      </option>
-                                    `;
+                                              <option
+                                                value=${n}
+                                                ?selected=${this._splitPointLegId === e.id && this._splitPointValue === n}
+                                              >
+                                                ${this._formatTime(n)} ·
+                                                ${t[1].toFixed(5)},
+                                                ${t[2].toFixed(5)}
+                                              </option>
+                                            `;
 			})}
-                                </select>
-                                <button
-                                  class="ghost-button small-button"
-                                  type="button"
-                                  ?disabled=${l || this._splitPointLegId !== e.id || !this._splitPointValue}
-                                  @click=${() => this._splitLeg(e.id, { splitAt: this._splitPointValue ?? void 0 })}
-                                >
-                                  ${t.tripSplitAtPoint}
-                                </button>
-                              </div>
+                                        </select>
+                                        <button
+                                          class="ghost-button small-button"
+                                          type="button"
+                                          ?disabled=${l || this._splitPointLegId !== e.id || !this._splitPointValue}
+                                          @click=${() => this._splitLeg(e.id, { splitAt: this._splitPointValue ?? void 0 })}
+                                        >
+                                          ${t.tripSplitAtPoint}
+                                        </button>
+                                      </div>
+                                    </div>
+                                  ` : H}
                             </details>
                           ` : H}
                       ${n < i.length - 1 && a[n] ? z`
@@ -2637,7 +2664,7 @@ var tt = "https://github.com/tourmetry/ha-tourmetry", nt = "0.3.1", Q = 20, rt =
                 <h3 class="day-heading">${t.label}</h3>
                 <div class="journey-list">
                   ${t.journeys.map((t) => {
-			let n = this._selectedJourneyId === t.id, r = t.previous_stop;
+			let n = this._selectedJourneyId === t.id, r = t.previous_stop && this._isServiceStop(t.previous_stop) ? t.previous_stop : null;
 			return z`
                       <div class="journey-entry">
                         <button

@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-30
+
+### Changed
+
+- Between separate trips, only charging and refuelling stops are shown as stop rows; generic stops are hidden in the day list
+- Merged journeys continue to show all detected stops between their legs in the timeline, including generic stops
+- Generic stops inside a single leg are no longer rendered as timeline rows; notable internal stops are offered as split points inside the collapsible **Split leg** section alongside the track point selector
+- README and panel copy updated for the refined stop visibility rules
+
 ## [0.3.1] - 2026-12-30
 
 ### Added

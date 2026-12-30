@@ -239,6 +239,8 @@ interface Copy {
   tripStopBoth: string;
   tripApprox: string;
   tripSplitAtStop: string;
+  tripSplitLegTitle: string;
+  tripSplitStopOptions: string;
   tripSplitByPoint: string;
   tripSplitPointPlaceholder: string;
   tripSplitAtPoint: string;
@@ -259,7 +261,7 @@ interface Copy {
 }
 
 const REPOSITORY_URL = "https://github.com/tourmetry/ha-tourmetry";
-const DEFAULT_VERSION = "0.3.1";
+const DEFAULT_VERSION = "0.3.2";
 const JOURNEY_PAGE_SIZE = 20;
 const JOURNEY_MAX_PAGE_SIZE = 200;
 const STOP_NOTABLE_MIN_DURATION_S = 240;
@@ -361,7 +363,9 @@ const COPY: Record<Language, Copy> = {
     tripStopBoth: "Lade- & Tankstopp",
     tripApprox: "ca.",
     tripSplitAtStop: "Etappe hier trennen",
-    tripSplitByPoint: "Etappe an einem Punkt trennen",
+    tripSplitLegTitle: "Etappe trennen",
+    tripSplitStopOptions: "Erkannte Stopps",
+    tripSplitByPoint: "Oder an einem Track-Punkt:",
     tripSplitPointPlaceholder: "Punkt wählen …",
     tripSplitAtPoint: "An diesem Punkt trennen",
     tripActionError: "Aktion konnte nicht ausgeführt werden.",
@@ -485,7 +489,9 @@ const COPY: Record<Language, Copy> = {
     tripStopBoth: "Charging & refueling stop",
     tripApprox: "approx.",
     tripSplitAtStop: "Split leg here",
-    tripSplitByPoint: "Split leg at a point",
+    tripSplitLegTitle: "Split leg",
+    tripSplitStopOptions: "Detected stops",
+    tripSplitByPoint: "Or at a track point:",
     tripSplitPointPlaceholder: "Choose point …",
     tripSplitAtPoint: "Split at this point",
     tripActionError: "Action failed.",
@@ -1534,9 +1540,6 @@ export class TourmetryPanel extends LitElement {
     .leg-stops {
       display: grid;
       gap: 6px;
-      margin-left: 12px;
-      padding-left: 10px;
-      border-left: 2px solid var(--tm-teal-soft);
     }
 
     .leg-split {
@@ -1550,12 +1553,23 @@ export class TourmetryPanel extends LitElement {
       font-weight: 650;
     }
 
+    .leg-split-section {
+      margin-top: 10px;
+    }
+
+    .leg-split-label {
+      display: block;
+      margin-bottom: 6px;
+      color: var(--tm-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+    }
+
     .leg-split-controls {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       gap: 8px;
-      margin-top: 8px;
     }
 
     .split-point-select {
@@ -2507,6 +2521,14 @@ export class TourmetryPanel extends LitElement {
     return "stop";
   }
 
+  private _isServiceStop(stop: JourneyStop): boolean {
+    return (
+      stop.kind === "charging" ||
+      stop.kind === "refueling" ||
+      stop.kind === "charging_refueling"
+    );
+  }
+
   private _isNotableStop(stop: JourneyStop): boolean {
     return (
       stop.kind !== undefined && stop.kind !== "stop"
@@ -2971,96 +2993,124 @@ export class TourmetryPanel extends LitElement {
                           <span>${this._legConsumption(leg)}</span>
                         </div>
                       </div>
-                      ${internalStops.length > 0
-                        ? html`
-                            <div class="leg-stops">
-                              ${internalStops.map(
-                                (stop) => html`
-                                  <div
-                                    class="timeline-row stop-row leg-stop-row ${this._stopKindClass(
-                                      stop,
-                                    )}"
-                                  >
-                                    <div class="timeline-main">
-                                      <span class="timeline-kind"
-                                        >${this._stopKindLabel(stop)}</span
-                                      >
-                                      <span class="timeline-time"
-                                        >${this._formatStopRange(stop)}</span
-                                      >
-                                    </div>
-                                    <div class="timeline-values">
-                                      ${this._stopValues(stop).map(
-                                        (value) => html`<span>${value}</span>`,
-                                      )}
-                                      ${stop.id
-                                        ? html`
-                                            <button
-                                              class="ghost-button small-button"
-                                              type="button"
-                                              ?disabled=${actionBusy}
-                                              @click=${() =>
-                                                void this._splitLeg(leg.id, {
-                                                  stopId:
-                                                    stop.id ?? undefined,
-                                                })}
-                                            >
-                                              ${copy.tripSplitAtStop}
-                                            </button>
-                                          `
-                                        : nothing}
-                                    </div>
-                                  </div>
-                                `,
-                              )}
-                            </div>
-                          `
-                        : nothing}
-                      ${candidatePoints.length > 0
+                      ${internalStops.length > 0 || candidatePoints.length > 0
                         ? html`
                             <details class="leg-split">
-                              <summary>${copy.tripSplitByPoint}</summary>
-                              <div class="leg-split-controls">
-                                <select
-                                  class="split-point-select"
-                                  @change=${(event: Event) =>
-                                    this._handleSplitPointChange(leg.id, event)}
-                                >
-                                  <option value="">
-                                    ${copy.tripSplitPointPlaceholder}
-                                  </option>
-                                  ${candidatePoints.map((point) => {
-                                    const value = point[0];
-                                    const selected =
-                                      this._splitPointLegId === leg.id &&
-                                      this._splitPointValue === value;
-                                    return html`
-                                      <option
-                                        value=${value}
-                                        ?selected=${selected}
+                              <summary>${copy.tripSplitLegTitle}</summary>
+                              ${internalStops.length > 0
+                                ? html`
+                                    <div class="leg-split-section">
+                                      <span class="leg-split-label"
+                                        >${copy.tripSplitStopOptions}</span
                                       >
-                                        ${this._formatTime(value)} ·
-                                        ${point[1].toFixed(5)},
-                                        ${point[2].toFixed(5)}
-                                      </option>
-                                    `;
-                                  })}
-                                </select>
-                                <button
-                                  class="ghost-button small-button"
-                                  type="button"
-                                  ?disabled=${actionBusy ||
-                                  this._splitPointLegId !== leg.id ||
-                                  !this._splitPointValue}
-                                  @click=${() =>
-                                    this._splitLeg(leg.id, {
-                                      splitAt:
-                                        this._splitPointValue ?? undefined,
-                                    })}
-                                >
-                                  ${copy.tripSplitAtPoint}
-                                </button>
-                              </div>
+                                      <div class="leg-stops">
+                                        ${internalStops.map(
+                                          (stop) => html`
+                                            <div
+                                              class="timeline-row stop-row leg-stop-row ${this._stopKindClass(
+                                                stop,
+                                              )}"
+                                            >
+                                              <div class="timeline-main">
+                                                <span class="timeline-kind"
+                                                  >${this._stopKindLabel(
+                                                    stop,
+                                                  )}</span
+                                                >
+                                                <span class="timeline-time"
+                                                  >${this._formatStopRange(
+                                                    stop,
+                                                  )}</span
+                                                >
+                                              </div>
+                                              <div class="timeline-values">
+                                                ${this._stopValues(stop).map(
+                                                  (value) =>
+                                                    html`<span>${value}</span>`,
+                                                )}
+                                                ${stop.id
+                                                  ? html`
+                                                      <button
+                                                        class="ghost-button small-button"
+                                                        type="button"
+                                                        ?disabled=${actionBusy}
+                                                        @click=${() =>
+                                                          void this._splitLeg(
+                                                            leg.id,
+                                                            {
+                                                              stopId:
+                                                                stop.id ??
+                                                                undefined,
+                                                            },
+                                                          )}
+                                                      >
+                                                        ${copy.tripSplitAtStop}
+                                                      </button>
+                                                    `
+                                                  : nothing}
+                                              </div>
+                                            </div>
+                                          `,
+                                        )}
+                                      </div>
+                                    </div>
+                                  `
+                                : nothing}
+                              ${candidatePoints.length > 0
+                                ? html`
+                                    <div class="leg-split-section">
+                                      <span class="leg-split-label"
+                                        >${copy.tripSplitByPoint}</span
+                                      >
+                                      <div class="leg-split-controls">
+                                        <select
+                                          class="split-point-select"
+                                          @change=${(event: Event) =>
+                                            this._handleSplitPointChange(
+                                              leg.id,
+                                              event,
+                                            )}
+                                        >
+                                          <option value="">
+                                            ${copy.tripSplitPointPlaceholder}
+                                          </option>
+                                          ${candidatePoints.map((point) => {
+                                            const value = point[0];
+                                            const selected =
+                                              this._splitPointLegId ===
+                                                leg.id &&
+                                              this._splitPointValue === value;
+                                            return html`
+                                              <option
+                                                value=${value}
+                                                ?selected=${selected}
+                                              >
+                                                ${this._formatTime(value)} ·
+                                                ${point[1].toFixed(5)},
+                                                ${point[2].toFixed(5)}
+                                              </option>
+                                            `;
+                                          })}
+                                        </select>
+                                        <button
+                                          class="ghost-button small-button"
+                                          type="button"
+                                          ?disabled=${actionBusy ||
+                                          this._splitPointLegId !== leg.id ||
+                                          !this._splitPointValue}
+                                          @click=${() =>
+                                            this._splitLeg(leg.id, {
+                                              splitAt:
+                                                this._splitPointValue ??
+                                                undefined,
+                                            })}
+                                        >
+                                          ${copy.tripSplitAtPoint}
+                                        </button>
+                                      </div>
+                                    </div>
+                                  `
+                                : nothing}
                             </details>
                           `
                         : nothing}
@@ -3232,7 +3282,11 @@ export class TourmetryPanel extends LitElement {
                   ${group.journeys.map((journey) => {
                     const selected =
                       this._selectedJourneyId === journey.id;
-                    const previousStop = journey.previous_stop;
+                    const previousStop =
+                      journey.previous_stop &&
+                      this._isServiceStop(journey.previous_stop)
+                        ? journey.previous_stop
+                        : null;
                     return html`
                       <div class="journey-entry">
                         <button
