@@ -2,10 +2,11 @@ name: CI
 
 on:
   push:
+    # Tags are intentionally not triggered: releases point to commits that
+    # were already checked by the main branch push. Use workflow_dispatch if a
+    # standalone tag/commit needs validation.
     branches:
       - main
-    tags:
-      - "v*"
   pull_request:
     branches:
       - main
