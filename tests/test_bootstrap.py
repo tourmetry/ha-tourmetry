@@ -115,8 +115,9 @@ def test_setup_registers_static_path_view_and_panel_once(
     assert static_config.path == str(tourmetry.PANEL_DIR)
     assert static_config.cache_headers is False
 
-    assert len(hass.http.views) == 8
+    assert len(hass.http.views) == 9
     assert {view.url for view in hass.http.views} == {
+        "/api/tourmetry/settings",
         "/api/tourmetry/vehicles",
         "/api/tourmetry/vehicles/{vehicle_id}/preview",
         "/api/tourmetry/vehicles/{vehicle_id}/journeys",
@@ -145,7 +146,7 @@ def test_setup_registers_static_path_view_and_panel_once(
 
     assert _setup(hass, FakeEntry()) is True
     assert len(hass.http.registered) == 1
-    assert len(hass.http.views) == 8
+    assert len(hass.http.views) == 9
     assert len(ha_calls.panel) == 1
 
 

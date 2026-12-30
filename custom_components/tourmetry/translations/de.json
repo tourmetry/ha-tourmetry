@@ -110,12 +110,44 @@
       }
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Karteneinstellungen",
+        "description": "Wähle den Kartenstil für das TourMetry-Panel. Die integrierten Presets nutzen OpenFreeMap mit OpenStreetMap-Daten und zeigen die erforderliche Attribution automatisch auf der Karte an. Für einen selbst gehosteten oder eigenen Stil gibst du dessen Stil-URL und Attribution an.",
+        "data": {
+          "map_style": "Kartenstil",
+          "map_custom_style_url": "Eigene Stil-URL",
+          "map_custom_attribution": "Eigene Attribution"
+        },
+        "data_description": {
+          "map_style": "Integriertes OpenFreeMap-Preset oder ein eigener MapLibre-Stil.",
+          "map_custom_style_url": "Wird nur beim eigenen Stil verwendet. Vollständige Adresse einer MapLibre-Stil-JSON.",
+          "map_custom_attribution": "Wird nur beim eigenen Stil verwendet. Wird auf der Karte angezeigt und muss die erforderliche Kartendaten-Attribution enthalten, falls sie nicht bereits im Stil enthalten ist."
+        }
+      }
+    },
+    "error": {
+      "invalid_custom_url": "Gib eine gültige eigene Stil-URL ein.",
+      "invalid_map_style": "Wähle einen gültigen Kartenstil."
+    }
+  },
   "selector": {
     "vehicle_type": {
       "options": {
         "ev": "Elektroauto (EV)",
         "ice": "Verbrenner (ICE)",
         "phev": "Plug-in-Hybrid (PHEV)"
+      }
+    },
+    "map_style": {
+      "options": {
+        "openfreemap_liberty": "OpenFreeMap Liberty",
+        "openfreemap_positron": "OpenFreeMap Positron",
+        "openfreemap_bright": "OpenFreeMap Bright",
+        "openfreemap_dark": "OpenFreeMap Dark",
+        "openfreemap_fiord": "OpenFreeMap Fiord",
+        "custom": "Eigene Stil-URL"
       }
     }
   }

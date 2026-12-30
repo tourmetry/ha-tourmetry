@@ -6,7 +6,7 @@ from typing import Final
 
 DOMAIN: Final = "tourmetry"
 BRAND_NAME: Final = "TourMetry"
-VERSION: Final = "0.3.2"
+VERSION: Final = "0.4.0"
 
 REPOSITORY_URL: Final = "https://github.com/tourmetry/ha-tourmetry"
 
@@ -21,6 +21,33 @@ DATA_PANEL_REGISTERED: Final = "panel_registered"
 DATA_VIEW_REGISTERED: Final = "view_registered"
 
 PLATFORMS: Final[tuple[str, ...]] = ()
+
+# Map
+CONF_MAP_STYLE: Final = "map_style"
+CONF_MAP_CUSTOM_STYLE_URL: Final = "map_custom_style_url"
+CONF_MAP_CUSTOM_ATTRIBUTION: Final = "map_custom_attribution"
+MAP_STYLE_OPENFREEMAP_LIBERTY: Final = "openfreemap_liberty"
+MAP_STYLE_OPENFREEMAP_POSITRON: Final = "openfreemap_positron"
+MAP_STYLE_OPENFREEMAP_BRIGHT: Final = "openfreemap_bright"
+MAP_STYLE_OPENFREEMAP_DARK: Final = "openfreemap_dark"
+MAP_STYLE_OPENFREEMAP_FIORD: Final = "openfreemap_fiord"
+MAP_STYLE_CUSTOM: Final = "custom"
+MAP_STYLE_PRESETS: Final[dict[str, str]] = {
+    MAP_STYLE_OPENFREEMAP_LIBERTY: "https://tiles.openfreemap.org/styles/liberty",
+    MAP_STYLE_OPENFREEMAP_POSITRON: "https://tiles.openfreemap.org/styles/positron",
+    MAP_STYLE_OPENFREEMAP_BRIGHT: "https://tiles.openfreemap.org/styles/bright",
+    MAP_STYLE_OPENFREEMAP_DARK: "https://tiles.openfreemap.org/styles/dark",
+    MAP_STYLE_OPENFREEMAP_FIORD: "https://tiles.openfreemap.org/styles/fiord",
+}
+MAP_STYLE_KEYS: Final[tuple[str, ...]] = (
+    *MAP_STYLE_PRESETS,
+    MAP_STYLE_CUSTOM,
+)
+DEFAULT_MAP_STYLE: Final = MAP_STYLE_OPENFREEMAP_LIBERTY
+DEFAULT_MAP_ATTRIBUTION: Final = (
+    "OpenFreeMap · © OpenMapTiles · Data from OpenStreetMap"
+)
+DEFAULT_CUSTOM_MAP_ATTRIBUTION: Final = "© OpenStreetMap contributors"
 
 # InfluxDB connection
 CONF_URL: Final = "url"

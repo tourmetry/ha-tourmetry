@@ -38,6 +38,7 @@ from .views import (
     TourmetryJourneySplitView,
     TourmetryJourneysView,
     TourmetryLegSplitView,
+    TourmetrySettingsView,
     TourmetrySyncView,
     TourmetryVehiclePreviewView,
     TourmetryVehiclesView,
@@ -92,6 +93,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     if not runtime.get(DATA_VIEW_REGISTERED):
         for view in (
+            TourmetrySettingsView(),
             TourmetryVehiclesView(),
             TourmetryVehiclePreviewView(),
             TourmetryJourneysView(),

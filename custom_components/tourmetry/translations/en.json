@@ -110,12 +110,44 @@
       }
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Map settings",
+        "description": "Choose the map style for the TourMetry panel. The built-in presets use OpenFreeMap with OpenStreetMap data and automatically show the required attribution on the map. For a self-hosted or custom style, enter its style URL and attribution.",
+        "data": {
+          "map_style": "Map style",
+          "map_custom_style_url": "Custom style URL",
+          "map_custom_attribution": "Custom attribution"
+        },
+        "data_description": {
+          "map_style": "Built-in OpenFreeMap preset or a custom MapLibre style.",
+          "map_custom_style_url": "Only used for the custom style. Full address of a MapLibre style JSON.",
+          "map_custom_attribution": "Only used for the custom style. Shown on the map and must include the required map data attribution if the style does not already contain it."
+        }
+      }
+    },
+    "error": {
+      "invalid_custom_url": "Enter a valid custom style URL.",
+      "invalid_map_style": "Select a valid map style."
+    }
+  },
   "selector": {
     "vehicle_type": {
       "options": {
         "ev": "Electric vehicle (EV)",
         "ice": "Combustion vehicle (ICE)",
         "phev": "Plug-in hybrid (PHEV)"
+      }
+    },
+    "map_style": {
+      "options": {
+        "openfreemap_liberty": "OpenFreeMap Liberty",
+        "openfreemap_positron": "OpenFreeMap Positron",
+        "openfreemap_bright": "OpenFreeMap Bright",
+        "openfreemap_dark": "OpenFreeMap Dark",
+        "openfreemap_fiord": "OpenFreeMap Fiord",
+        "custom": "Custom style URL"
       }
     }
   }

@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-30
+
+### Added
+
+- MapLibre map bundled with the panel including its worker asset; responsive trip layout with list and map side by side on desktop and map above the list on narrow screens
+- Route display for the selected/newest trip with start/end markers, charging/refuelling/generic stop markers, clickable stop popups and a legend
+- Fallback to a plain map background with route and markers plus a visible notice if the map style cannot be loaded
+- Integration options flow for map styles: five OpenFreeMap presets (Liberty default, Positron, Bright, Dark, Fiord) or a custom MapLibre style URL and attribution
+- Authenticated `/api/tourmetry/settings` endpoint exposing resolved public map settings without secrets
+- Unit tests for map style resolution/settings view and real Home Assistant tests for the options flow and settings API
+
+### Changed
+
+- Panel updated to M3 with map display, new copy in German and English, and route/stop legend
+- README documents map layout, OpenFreeMap presets and attribution, custom/self-hosted styles, privacy and fallback behaviour
+- Frontend build uses the `/tourmetry_static/` base so the MapLibre worker asset resolves inside Home Assistant
+
 ## [0.3.2] - 2026-12-30
 
 ### Changed

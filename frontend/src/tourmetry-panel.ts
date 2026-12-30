@@ -4,8 +4,17 @@ import {
   html,
   nothing,
   svg,
+  unsafeCSS,
   type PropertyValues,
 } from "lit";
+import {
+  TourmetryTripMap,
+  maplibreCss,
+  type TripMapData,
+  type TripMapIcon,
+  type TripMapMarkerData,
+  type TripMapRouteLine,
+} from "./trip-map";
 
 interface TourmetryPanelConfig {
   version?: string;
@@ -110,6 +119,8 @@ interface JourneyLeg {
   quality?: string[];
   stops?: JourneyStop[];
   track?: [string, number, number][];
+  start_point?: [number, number];
+  end_point?: [number, number];
 }
 
 interface Journey {
@@ -170,6 +181,19 @@ interface SyncResponse {
   error?: string;
 }
 
+interface MapSettings {
+  style?: string;
+  style_url?: string;
+  attribution?: string;
+  provider?: string;
+  preset?: boolean;
+}
+
+interface SettingsResponse {
+  map?: MapSettings;
+  error?: string;
+}
+
 type Language = "de" | "en";
 
 interface Milestone {
@@ -215,6 +239,13 @@ interface Copy {
   tripsLoadMore: string;
   tripsLoadingMore: string;
   tripsCount: (loaded: number, total: number) => string;
+  mapLabel: string;
+  mapStart: string;
+  mapEnd: string;
+  mapLoading: string;
+  mapEmpty: string;
+  mapFallback: string;
+  mapLegendGps: string;
   tripDistance: string;
   tripConsumption: string;
   tripLegs: (count: number) => string;
@@ -261,19 +292,27 @@ interface Copy {
 }
 
 const REPOSITORY_URL = "https://github.com/tourmetry/ha-tourmetry";
-const DEFAULT_VERSION = "0.3.2";
+const DEFAULT_VERSION = "0.4.0";
 const JOURNEY_PAGE_SIZE = 20;
 const JOURNEY_MAX_PAGE_SIZE = 200;
 const STOP_NOTABLE_MIN_DURATION_S = 240;
+const DEFAULT_MAP_SETTINGS: MapSettings = {
+  style: "openfreemap_liberty",
+  style_url: "https://tiles.openfreemap.org/styles/liberty",
+  attribution: "OpenFreeMap · © OpenMapTiles · Data from OpenStreetMap",
+  provider: "openfreemap",
+  preset: true,
+};
+const ROUTE_COLORS = ["#0f9f8f", "#2f6fed", "#d97706", "#7c3aed", "#db2777", "#0891b2"];
 
 const COPY: Record<Language, Copy> = {
   de: {
     menuLabel: "Menü öffnen",
-    eyebrow: "Home Assistant Integration · Meilenstein 2.1",
+    eyebrow: "Home Assistant Integration · Meilenstein 3",
     heroTitle: "Deine Fahrten. Klar auf der Karte.",
     heroLead:
       "TourMetry macht aus deinem Fahrtenverlauf in InfluxDB ein verständliches Fahrtenbuch: Strecke, Dauer, Distanz und Verbrauch – direkt in Home Assistant.",
-    statusPill: "Fahrtenanalyse aktiv",
+    statusPill: "Fahrtenanalyse & Karte aktiv",
     statusPillError: "Datenvorschau nicht verfügbar",
     builtTitle: "Was schon steht",
     builtItems: [
@@ -283,13 +322,14 @@ const COPY: Record<Language, Copy> = {
       "Fahrten automatisch erkannt – mit Etappen, Stopps, Distanz und Verbrauch",
       "Lade- und Tankstopps anhand der Füllstände erkannt und beziffert",
       "Fahrten zusammenführen, auftrennen und Etappen manuell teilen",
+      "Karte mit MapLibre, OpenFreeMap-Presets und Routenanzeige",
     ],
     nextTitle: "Wie es weitergeht",
     milestones: [
       {
         id: "M3",
-        title: "Karte & Matching",
-        text: "Strecken auf einer OSM-Karte zeigen und optional auf Straßen matchen.",
+        title: "Map Matching & interaktive Karte",
+        text: "Routen optional auf Straßen einrasten und die Karte interaktiv zum Teilen nutzen.",
       },
       {
         id: "M4",
@@ -339,6 +379,14 @@ const COPY: Record<Language, Copy> = {
     tripsLoadMore: "Weitere Fahrten laden",
     tripsLoadingMore: "Weitere Fahrten werden geladen …",
     tripsCount: (loaded, total) => `${loaded} von ${total} Fahrten`,
+    mapLabel: "Karte der ausgewählten Fahrt",
+    mapStart: "Start",
+    mapEnd: "Ziel",
+    mapLoading: "Route wird geladen …",
+    mapEmpty: "Noch keine Fahrt zum Anzeigen.",
+    mapFallback:
+      "Kartenhintergrund nicht verfügbar – Route wird ohne Kacheln angezeigt.",
+    mapLegendGps: "GPS-Track",
     tripDistance: "Distanz",
     tripConsumption: "Verbrauch",
     tripLegs: (count) => (count === 1 ? "1 Etappe" : `${count} Etappen`),
@@ -390,17 +438,16 @@ const COPY: Record<Language, Copy> = {
     },
     notAvailable: "–",
     repoLink: "Projekt auf GitHub",
-    footer:
-      "M2.1 · Fahrtenanalyse & Stopps · Mit Sorgfalt für Home Assistant gebaut",
+    footer: "M3 · Karte & Routen · Mit Sorgfalt für Home Assistant gebaut",
     privacyNote: "Keine Telemetrie. Deine Standortdaten bleiben in deiner Installation.",
   },
   en: {
     menuLabel: "Open menu",
-    eyebrow: "Home Assistant integration · Milestone 2.1",
+    eyebrow: "Home Assistant integration · Milestone 3",
     heroTitle: "Your trips. Clear on the map.",
     heroLead:
       "TourMetry turns your vehicle history in InfluxDB into a readable trip log: route, duration, distance and consumption — right inside Home Assistant.",
-    statusPill: "Trip analysis active",
+    statusPill: "Trip analysis & map active",
     statusPillError: "Data preview unavailable",
     builtTitle: "Already in place",
     builtItems: [
@@ -410,13 +457,14 @@ const COPY: Record<Language, Copy> = {
       "Automatically detected trips with legs, stops, distance and consumption",
       "Charging and refueling stops detected from level changes and quantified",
       "Merge trips, split them into legs and split individual legs manually",
+      "MapLibre map with OpenFreeMap presets and route display",
     ],
     nextTitle: "What comes next",
     milestones: [
       {
         id: "M3",
-        title: "Map & matching",
-        text: "Show routes on an OSM map and optionally match them to roads.",
+        title: "Map matching & interactive map",
+        text: "Optionally snap routes to roads and use the map interactively for splitting.",
       },
       {
         id: "M4",
@@ -465,6 +513,13 @@ const COPY: Record<Language, Copy> = {
     tripsLoadMore: "Load more trips",
     tripsLoadingMore: "Loading more trips …",
     tripsCount: (loaded, total) => `${loaded} of ${total} trips`,
+    mapLabel: "Map of the selected trip",
+    mapStart: "Start",
+    mapEnd: "Destination",
+    mapLoading: "Loading route …",
+    mapEmpty: "No trip to display yet.",
+    mapFallback: "Map background unavailable – showing route without tiles.",
+    mapLegendGps: "GPS track",
     tripDistance: "Distance",
     tripConsumption: "Consumption",
     tripLegs: (count) => (count === 1 ? "1 leg" : `${count} legs`),
@@ -515,7 +570,7 @@ const COPY: Record<Language, Copy> = {
     },
     notAvailable: "–",
     repoLink: "Project on GitHub",
-    footer: "M2.1 · trip analysis & stops · built with care for Home Assistant",
+    footer: "M3 · map & routes · built with care for Home Assistant",
     privacyNote: "No telemetry. Your location data stays in your installation.",
   },
 };
@@ -602,6 +657,10 @@ export class TourmetryPanel extends LitElement {
     _journeyActionError: { state: true },
     _splitPointLegId: { state: true },
     _splitPointValue: { state: true },
+    _mapSettings: { state: true },
+    _mapJourney: { state: true },
+    _mapLoading: { state: true },
+    _mapFallback: { state: true },
   };
 
   declare hass?: TourmetryHass;
@@ -629,12 +688,23 @@ export class TourmetryPanel extends LitElement {
   declare _journeyActionError?: boolean;
   declare _splitPointLegId?: string;
   declare _splitPointValue?: string;
+  declare _mapSettings?: MapSettings;
+  declare _mapJourney?: JourneyDetailResponse;
+  declare _mapLoading?: boolean;
+  declare _mapFallback?: boolean;
 
   private _vehiclesRequested = false;
+  private _mapSettingsRequested = false;
+  private _hasRendered = false;
   private _journeysRequestId = 0;
+  private _mapRequestId = 0;
+  private _tripMap?: TourmetryTripMap;
+  private _tripMapContainer?: HTMLElement;
+  private _appliedMapJourney?: JourneyDetailResponse;
   private readonly _autoSyncAttempted = new Set<string>();
 
-  static styles = css`
+  static styles = [
+    css`
     :host {
       --tm-teal: #0f9f8f;
       --tm-blue: #2f6fed;
@@ -1647,6 +1717,209 @@ export class TourmetryPanel extends LitElement {
       font-variant-numeric: tabular-nums;
     }
 
+    .trips-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+      gap: 18px;
+      align-items: start;
+      margin-top: 20px;
+    }
+
+    .trips-list-column {
+      min-width: 0;
+    }
+
+    .trips-list-column .trips-panel {
+      margin-top: 0;
+    }
+
+    .trips-map-column {
+      position: sticky;
+      top: 16px;
+      min-width: 0;
+    }
+
+    .map-wrap {
+      display: grid;
+      gap: 8px;
+    }
+
+    .map-frame {
+      position: relative;
+      height: clamp(320px, 55vh, 520px);
+      overflow: hidden;
+      border: 1px solid var(--tm-border);
+      border-radius: 16px;
+      background: #e8eef1;
+    }
+
+    .map-canvas {
+      width: 100%;
+      height: 100%;
+      background: #e8eef1;
+    }
+
+    .map-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      color: var(--tm-muted);
+      font-size: 0.88rem;
+      text-align: center;
+      background: color-mix(
+        in srgb,
+        var(--card-background-color, #ffffff) 55%,
+        transparent
+      );
+      pointer-events: none;
+    }
+
+    .map-chip {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      z-index: 3;
+      padding: 4px 10px;
+      border: 1px solid var(--tm-border);
+      border-radius: 999px;
+      background: var(--card-background-color, #ffffff);
+      color: var(--tm-muted);
+      font-size: 0.78rem;
+      font-weight: 650;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.14);
+    }
+
+    .map-fallback-note {
+      position: absolute;
+      right: 12px;
+      bottom: 36px;
+      left: 12px;
+      z-index: 3;
+      padding: 6px 10px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.94);
+      color: #334155;
+      font-size: 0.76rem;
+      line-height: 1.35;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.15);
+      pointer-events: none;
+    }
+
+    .map-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 14px;
+      color: var(--tm-muted);
+      font-size: 0.76rem;
+    }
+
+    .map-legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .map-legend-line {
+      width: 18px;
+      height: 3px;
+      border-radius: 2px;
+      background: var(--tm-teal);
+    }
+
+    .map-legend-dot {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+    }
+
+    .map-legend-dot.charging {
+      background: var(--tm-teal);
+    }
+
+    .map-legend-dot.refueling {
+      background: var(--tm-blue);
+    }
+
+    .map-legend-dot.stop {
+      background: #64748b;
+    }
+
+    .tm-map-marker {
+      display: grid;
+      place-items: center;
+      width: 30px;
+      height: 30px;
+      margin: 0;
+      padding: 0;
+      border: 2px solid var(--card-background-color, #ffffff);
+      border-radius: 999px;
+      background: #64748b;
+      color: #ffffff;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.3);
+      cursor: pointer;
+      font: inherit;
+    }
+
+    .tm-map-marker svg {
+      display: block;
+      width: 16px;
+      height: 16px;
+    }
+
+    .tm-map-marker--start {
+      background: var(--tm-teal);
+      cursor: default;
+    }
+
+    .tm-map-marker--end {
+      background: var(--tm-blue);
+      cursor: default;
+    }
+
+    .tm-map-marker--charging {
+      background: var(--tm-teal);
+    }
+
+    .tm-map-marker--refueling {
+      background: var(--tm-blue);
+    }
+
+    .tm-map-marker--charging_refueling {
+      background: linear-gradient(135deg, var(--tm-teal), var(--tm-blue));
+    }
+
+    .tm-map-marker--stop {
+      width: 20px;
+      height: 20px;
+      background: #64748b;
+    }
+
+    .tm-map-marker--stop svg {
+      width: 10px;
+      height: 10px;
+    }
+
+    .tm-map-marker:focus-visible {
+      outline: 2px solid var(--tm-blue);
+      outline-offset: 2px;
+    }
+
+    .tm-map-popup {
+      display: grid;
+      gap: 3px;
+      color: #1f2933;
+      font-size: 0.8rem;
+      line-height: 1.4;
+    }
+
+    .tm-map-popup strong {
+      font-size: 0.85rem;
+    }
+
     .system-grid {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1706,9 +1979,24 @@ export class TourmetryPanel extends LitElement {
       outline-offset: 3px;
     }
 
+    @media (max-width: 900px) {
+      .trips-layout {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .trips-map-column {
+        position: static;
+        order: -1;
+      }
+    }
+
     @media (max-width: 780px) {
       .grid {
         grid-template-columns: minmax(0, 1fr);
+      }
+
+      .map-frame {
+        height: 300px;
       }
 
       .wide-card {
@@ -1739,7 +2027,9 @@ export class TourmetryPanel extends LitElement {
         scroll-behavior: auto !important;
       }
     }
-  `;
+  `,
+    unsafeCSS(maplibreCss),
+  ];
 
   private readonly _handleMenuClick = (): void => {
     this.dispatchEvent(
@@ -1756,16 +2046,104 @@ export class TourmetryPanel extends LitElement {
     return COPY[this.language];
   }
 
+  connectedCallback(): void {
+    super.connectedCallback();
+    if (this._hasRendered) {
+      this.requestUpdate();
+    }
+  }
+
+  disconnectedCallback(): void {
+    this._destroyMap();
+    super.disconnectedCallback();
+  }
+
   protected updated(changedProperties: PropertyValues): void {
     super.updated(changedProperties);
-    if (
-      changedProperties.has("hass") &&
-      this.hass !== undefined &&
-      !this._vehiclesRequested
-    ) {
-      this._vehiclesRequested = true;
-      void this._loadVehicles();
+    this._hasRendered = true;
+    if (changedProperties.has("hass") && this.hass !== undefined) {
+      if (!this._vehiclesRequested) {
+        this._vehiclesRequested = true;
+        void this._loadVehicles();
+      }
+      if (!this._mapSettingsRequested) {
+        this._mapSettingsRequested = true;
+        void this._loadMapSettings();
+      }
     }
+    this._syncMap();
+  }
+
+  private async _loadMapSettings(): Promise<void> {
+    const callApi = this.hass?.callApi;
+    if (typeof callApi !== "function") {
+      this._mapSettings = { ...DEFAULT_MAP_SETTINGS };
+      return;
+    }
+    try {
+      const response = (await callApi.call(
+        this.hass,
+        "GET",
+        "tourmetry/settings",
+      )) as SettingsResponse;
+      const map = response?.map;
+      if (
+        map &&
+        typeof map.style_url === "string" &&
+        map.style_url.length > 0
+      ) {
+        this._mapSettings = map;
+      } else {
+        this._mapSettings = { ...DEFAULT_MAP_SETTINGS };
+      }
+    } catch {
+      this._mapSettings = { ...DEFAULT_MAP_SETTINGS };
+    }
+  }
+
+  private _syncMap(): void {
+    const container =
+      this.renderRoot.querySelector<HTMLElement>("#tourmetry-map");
+    if (!container) {
+      if (this._tripMap) {
+        this._destroyMap();
+      }
+      return;
+    }
+    const settings = this._mapSettings;
+    const styleUrl = settings?.style_url;
+    if (!settings || !styleUrl) {
+      return;
+    }
+    if (!this._tripMap || this._tripMapContainer !== container) {
+      this._destroyMap();
+      this._tripMapContainer = container;
+      this._tripMap = new TourmetryTripMap(
+        container,
+        {
+          styleUrl,
+          customAttribution:
+            settings.preset === false ? settings.attribution : undefined,
+        },
+        (active) => {
+          this._mapFallback = active;
+        },
+      );
+      this._appliedMapJourney = undefined;
+    }
+    if (this._appliedMapJourney !== this._mapJourney) {
+      this._appliedMapJourney = this._mapJourney;
+      this._tripMap.setData(this._buildMapData(this._mapJourney));
+    }
+  }
+
+  private _destroyMap(): void {
+    if (this._tripMap) {
+      this._tripMap.destroy();
+      this._tripMap = undefined;
+    }
+    this._tripMapContainer = undefined;
+    this._appliedMapJourney = undefined;
   }
 
   private async _loadVehicles(): Promise<void> {
@@ -1808,6 +2186,10 @@ export class TourmetryPanel extends LitElement {
       this._lastSync = undefined;
       this._splitPointLegId = undefined;
       this._splitPointValue = undefined;
+      this._mapRequestId++;
+      this._mapJourney = undefined;
+      this._mapLoading = false;
+      this._mapFallback = false;
     }
     await Promise.all([
       this._loadPreview(vehicleId),
@@ -1937,6 +2319,78 @@ export class TourmetryPanel extends LitElement {
       this._autoSyncAttempted.add(vehicleId);
       await this._syncVehicle(vehicleId);
     }
+
+    if (this._selectedVehicleId === vehicleId) {
+      this._ensureMapPreview(vehicleId);
+    }
+  }
+
+  private _ensureMapPreview(vehicleId: string): void {
+    if (this._selectedVehicleId !== vehicleId) {
+      return;
+    }
+    const journeys = this._journeys ?? [];
+    if (journeys.length === 0) {
+      if (this._mapJourney) {
+        this._mapJourney = undefined;
+        this._mapLoading = false;
+      }
+      return;
+    }
+    if (this._selectedJourneyId || this._journeyActionRunning) {
+      return;
+    }
+    const current = this._mapJourney;
+    if (
+      current &&
+      current.vehicle_id === vehicleId &&
+      journeys.some((journey) => journey.id === current.id)
+    ) {
+      return;
+    }
+    if (this._mapLoading === true) {
+      return;
+    }
+    void this._loadMapJourney(journeys[0].id);
+  }
+
+  private async _loadMapJourney(journeyId: string): Promise<void> {
+    const callApi = this.hass?.callApi;
+    const vehicleId = this._selectedVehicleId;
+    if (!vehicleId || typeof callApi !== "function") {
+      return;
+    }
+    const requestId = ++this._mapRequestId;
+    this._mapLoading = true;
+    try {
+      const response = (await callApi.call(
+        this.hass,
+        "GET",
+        `tourmetry/journeys/${encodeURIComponent(journeyId)}`,
+      )) as JourneyDetailResponse;
+      if (
+        requestId !== this._mapRequestId ||
+        this._selectedVehicleId !== vehicleId
+      ) {
+        return;
+      }
+      if (response?.error) {
+        throw new Error(response.error);
+      }
+      this._mapJourney = response;
+    } catch {
+      if (
+        requestId === this._mapRequestId &&
+        this._selectedVehicleId === vehicleId &&
+        this._mapJourney?.vehicle_id !== vehicleId
+      ) {
+        this._mapJourney = undefined;
+      }
+    } finally {
+      if (requestId === this._mapRequestId) {
+        this._mapLoading = false;
+      }
+    }
   }
 
   private async _refreshJourneys(vehicleId: string): Promise<void> {
@@ -2050,6 +2504,8 @@ export class TourmetryPanel extends LitElement {
       await this._refreshJourneys(vehicleId);
       if (this._selectedJourneyId) {
         await this._loadJourneyDetail(this._selectedJourneyId);
+      } else {
+        this._ensureMapPreview(vehicleId);
       }
     }
   }
@@ -2066,6 +2522,8 @@ export class TourmetryPanel extends LitElement {
       this._journeyActionError = false;
       this._splitPointLegId = undefined;
       this._splitPointValue = undefined;
+      this._mapRequestId++;
+      this._mapLoading = false;
       return;
     }
     await this._loadJourneyDetail(journeyId);
@@ -2078,11 +2536,14 @@ export class TourmetryPanel extends LitElement {
     this._journeyActionError = false;
     this._splitPointLegId = undefined;
     this._splitPointValue = undefined;
+    const mapRequestId = ++this._mapRequestId;
+    this._mapLoading = true;
 
     const callApi = this.hass?.callApi;
     if (typeof callApi !== "function") {
       this._journeyDetailLoading = false;
       this._journeyDetailError = true;
+      this._mapLoading = false;
       return;
     }
 
@@ -2099,6 +2560,7 @@ export class TourmetryPanel extends LitElement {
         throw new Error(response.error);
       }
       this._journeyDetail = response;
+      this._mapJourney = response;
     } catch {
       if (this._selectedJourneyId === journeyId) {
         this._journeyDetail = undefined;
@@ -2107,6 +2569,9 @@ export class TourmetryPanel extends LitElement {
     } finally {
       if (this._selectedJourneyId === journeyId) {
         this._journeyDetailLoading = false;
+      }
+      if (mapRequestId === this._mapRequestId) {
+        this._mapLoading = false;
       }
     }
   }
@@ -3147,6 +3612,201 @@ export class TourmetryPanel extends LitElement {
     `;
   }
 
+  private _legEndpoint(
+    leg: JourneyLeg,
+    start: boolean,
+  ): [number, number] | null {
+    const point = start ? leg.start_point : leg.end_point;
+    if (Array.isArray(point) && point.length >= 2) {
+      const latitude = Number(point[0]);
+      const longitude = Number(point[1]);
+      if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
+        return [longitude, latitude];
+      }
+    }
+    const track = leg.track ?? [];
+    const raw = start ? track[0] : track[track.length - 1];
+    if (Array.isArray(raw) && raw.length >= 3) {
+      const latitude = Number(raw[1]);
+      const longitude = Number(raw[2]);
+      if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
+        return [longitude, latitude];
+      }
+    }
+    return null;
+  }
+
+  private _stopCoordinates(stop: JourneyStop): [number, number] | null {
+    if (Array.isArray(stop.start_point) && stop.start_point.length >= 2) {
+      const latitude = Number(stop.start_point[0]);
+      const longitude = Number(stop.start_point[1]);
+      if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
+        return [longitude, latitude];
+      }
+    }
+    if (
+      typeof stop.latitude === "number" &&
+      typeof stop.longitude === "number" &&
+      Number.isFinite(stop.latitude) &&
+      Number.isFinite(stop.longitude)
+    ) {
+      return [stop.longitude, stop.latitude];
+    }
+    return null;
+  }
+
+  private _buildMapData(
+    journey?: JourneyDetailResponse,
+  ): TripMapData | undefined {
+    if (!journey) {
+      return undefined;
+    }
+    const legs = [...(journey.legs ?? [])].sort((a, b) =>
+      a.start.localeCompare(b.start),
+    );
+    const lines: TripMapRouteLine[] = [];
+    legs.forEach((leg, index) => {
+      const coordinates: [number, number][] = [];
+      for (const point of leg.track ?? []) {
+        if (Array.isArray(point) && point.length >= 3) {
+          const latitude = Number(point[1]);
+          const longitude = Number(point[2]);
+          if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
+            coordinates.push([longitude, latitude]);
+          }
+        }
+      }
+      if (coordinates.length >= 2) {
+        lines.push({
+          coordinates,
+          color: ROUTE_COLORS[index % ROUTE_COLORS.length],
+        });
+      }
+    });
+
+    const markers: TripMapMarkerData[] = [];
+    if (legs.length > 0) {
+      const start = this._legEndpoint(legs[0], true);
+      if (start) {
+        markers.push({
+          longitude: start[0],
+          latitude: start[1],
+          icon: "start",
+          title: this.copy.mapStart,
+          lines: [],
+        });
+      }
+      const end = this._legEndpoint(legs[legs.length - 1], false);
+      if (end) {
+        markers.push({
+          longitude: end[0],
+          latitude: end[1],
+          icon: "end",
+          title: this.copy.mapEnd,
+          lines: [],
+        });
+      }
+    }
+
+    const seenStopIds = new Set<string>();
+    const addStopMarker = (stop: JourneyStop): void => {
+      if (stop.id) {
+        if (seenStopIds.has(stop.id)) {
+          return;
+        }
+        seenStopIds.add(stop.id);
+      }
+      const coordinates = this._stopCoordinates(stop);
+      if (!coordinates) {
+        return;
+      }
+      const kindClass = this._stopKindClass(stop);
+      const icon: TripMapIcon =
+        kindClass === "charging" ||
+        kindClass === "refueling" ||
+        kindClass === "charging_refueling"
+          ? kindClass
+          : "stop";
+      markers.push({
+        longitude: coordinates[0],
+        latitude: coordinates[1],
+        icon,
+        title: this._stopKindLabel(stop),
+        lines: [
+          this._formatStopRange(stop),
+          this._stopValues(stop).join(" · "),
+        ],
+      });
+    };
+    for (const stop of journey.stops ?? []) {
+      addStopMarker(stop);
+    }
+    for (const leg of legs) {
+      for (const stop of leg.stops ?? []) {
+        if (this._isServiceStop(stop)) {
+          addStopMarker(stop);
+        }
+      }
+    }
+    return { lines, markers };
+  }
+
+  private _renderMap() {
+    const copy = this.copy;
+    const journeys = this._journeys ?? [];
+    const mapJourney = this._mapJourney;
+    const loading =
+      this._mapLoading === true ||
+      (this._journeysLoading === true && !mapJourney);
+    return html`
+      <div class="map-wrap">
+        <div class="map-frame">
+          <div
+            id="tourmetry-map"
+            class="map-canvas"
+            role="region"
+            aria-label=${copy.mapLabel}
+          ></div>
+          ${loading
+            ? html`<div class="map-chip">${copy.mapLoading}</div>`
+            : nothing}
+          ${!mapJourney && !loading
+            ? html`
+                <div class="map-overlay">
+                  ${journeys.length > 0 ? copy.mapEmpty : copy.tripsEmpty}
+                </div>
+              `
+            : nothing}
+          ${this._mapFallback === true
+            ? html`
+                <div class="map-fallback-note">
+                  ${copy.mapFallback}${this._mapSettings?.attribution
+                    ? ` · ${this._mapSettings.attribution}`
+                    : ""}
+                </div>
+              `
+            : nothing}
+        </div>
+        <div class="map-legend" aria-hidden="true">
+          <span class="map-legend-item">
+            <span class="map-legend-line"></span>${copy.mapLegendGps}
+          </span>
+          <span class="map-legend-item">
+            <span class="map-legend-dot charging"></span>${copy
+              .tripStopCharging}
+          </span>
+          <span class="map-legend-item">
+            <span class="map-legend-dot refueling"></span>${copy
+              .tripStopRefueling}
+          </span>
+          <span class="map-legend-item">
+            <span class="map-legend-dot stop"></span>${copy.tripStopLabel}
+          </span>
+        </div>
+      </div>
+    `;
+  }
+
   private _renderJourneys() {
     const copy = this.copy;
     const vehicleId = this._selectedVehicleId;
@@ -3445,7 +4105,7 @@ export class TourmetryPanel extends LitElement {
               <span class="wordmark">Tour<strong>Metry</strong></span>
             </a>
           </div>
-          <span class="stage-pill">M2.1</span>
+          <span class="stage-pill">M3</span>
         </header>
 
         <main>
@@ -3459,7 +4119,7 @@ export class TourmetryPanel extends LitElement {
                 ${this._previewError ? copy.statusPillError : copy.statusPill}
               </span>
               <span class="chip">Home Assistant</span>
-              <span class="chip">M2.1 · ${version}</span>
+              <span class="chip">M3 · ${version}</span>
             </div>
           </section>
 
@@ -3520,7 +4180,16 @@ export class TourmetryPanel extends LitElement {
                 </span>
                 <h2>${copy.tripsTitle}</h2>
               </div>
-              ${this._renderJourneys()}
+              ${(this.vehicles?.length ?? 0) > 0
+                ? html`
+                    <div class="trips-layout">
+                      <div class="trips-list-column">
+                        ${this._renderJourneys()}
+                      </div>
+                      <div class="trips-map-column">${this._renderMap()}</div>
+                    </div>
+                  `
+                : this._renderJourneys()}
             </article>
 
             <article class="card wide-card">

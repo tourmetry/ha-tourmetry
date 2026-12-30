@@ -103,6 +103,12 @@ class SubentryFlowContext(dict):
     """Minimal SubentryFlowContext placeholder."""
 
 
+class OptionsFlow:
+    """Minimal OptionsFlow base for config flow unit tests."""
+
+    config_entry: Any = None
+
+
 class ConfigFlow:
     """Minimal ConfigFlow base for config flow unit tests."""
 
@@ -303,6 +309,7 @@ def _install_home_assistant_stubs() -> None:
     config_entries.ConfigEntry = ConfigEntry
     config_entries.ConfigFlow = ConfigFlow
     config_entries.ConfigFlowResult = ConfigFlowResult
+    config_entries.OptionsFlow = OptionsFlow
     config_entries.ConfigSubentryFlow = ConfigSubentryFlow
     config_entries.SubentryFlowResult = SubentryFlowResult
     config_entries.SOURCE_USER = SOURCE_USER

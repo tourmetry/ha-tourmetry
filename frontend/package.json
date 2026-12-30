@@ -1,6 +1,6 @@
 {
   "name": "tourmetry-frontend",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "lit": "^3.3.3"
+    "lit": "^3.3.3",
+    "maplibre-gl": "^6.23.1"
   },
   "devDependencies": {
     "typescript": "^7.1.2",

@@ -13,6 +13,7 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     ConfigSubentryFlow,
     FlowType,
+    OptionsFlow,
     SubentryFlowContext,
     SubentryFlowResult,
 )
@@ -26,6 +27,9 @@ from .const import (
     CONF_DATABASE,
     CONF_ENTITY_BINDINGS,
     CONF_FUEL_LEVEL_ENTITY_ID,
+    CONF_MAP_CUSTOM_ATTRIBUTION,
+    CONF_MAP_CUSTOM_STYLE_URL,
+    CONF_MAP_STYLE,
     CONF_NAME,
     CONF_ODOMETER_ENTITY_ID,
     CONF_PASSWORD,
@@ -37,8 +41,11 @@ from .const import (
     CONF_VEHICLE_TYPE,
     CONF_VERIFY_SSL,
     DEFAULT_DATABASE,
+    DEFAULT_MAP_STYLE,
     DEFAULT_VERIFY_SSL,
     DOMAIN,
+    MAP_STYLE_CUSTOM,
+    MAP_STYLE_KEYS,
     ROLE_ENTITY_KEYS,
     ROLE_TRACKER,
     SUBENTRY_TYPE_VEHICLE,
@@ -55,6 +62,7 @@ from .influx import (
     InfluxError,
 )
 from .influx_addon import async_suggest_influx_addon
+from .map_settings import is_valid_style_url
 from .models import EntityBinding, InfluxConfig, InvalidInfluxUrl, RolePreview
 from .vehicle_setup import (
     VehicleSetupError,
@@ -272,6 +280,13 @@ class TourmetryConfigFlow(ConfigFlow, domain=DOMAIN):
         del config_entry
         return {SUBENTRY_TYPE_VEHICLE: VehicleSubentryFlow}
 
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        """Return the options flow for map settings."""
+        del config_entry
+        return TourmetryOptionsFlow()
+
     async def _async_validate_influx_config(
         self, config: InfluxConfig
     ) -> dict[str, str]:
@@ -378,6 +393,66 @@ class TourmetryConfigFlow(ConfigFlow, domain=DOMAIN):
         )
         return self.async_show_form(
             step_id="reconfigure",
+            data_schema=schema,
+            errors=errors,
+        )
+
+
+class TourmetryOptionsFlow(OptionsFlow):
+    """Configure map display options."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose a map style preset or a custom style URL."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            map_style = str(user_input.get(CONF_MAP_STYLE) or DEFAULT_MAP_STYLE)
+            custom_url = str(user_input.get(CONF_MAP_CUSTOM_STYLE_URL) or "").strip()
+            custom_attribution = str(
+                user_input.get(CONF_MAP_CUSTOM_ATTRIBUTION) or ""
+            ).strip()
+            if map_style not in MAP_STYLE_KEYS:
+                errors[CONF_MAP_STYLE] = "invalid_map_style"
+            if map_style == MAP_STYLE_CUSTOM and not is_valid_style_url(custom_url):
+                errors[CONF_MAP_CUSTOM_STYLE_URL] = "invalid_custom_url"
+
+            if not errors:
+                options = dict(self.config_entry.options)
+                options.update(
+                    {
+                        CONF_MAP_STYLE: map_style,
+                        CONF_MAP_CUSTOM_STYLE_URL: custom_url,
+                        CONF_MAP_CUSTOM_ATTRIBUTION: custom_attribution,
+                    }
+                )
+                return self.async_create_entry(title="", data=options)
+
+        source = user_input or self.config_entry.options
+        schema = vol.Schema(
+            {
+                vol.Required(
+                    CONF_MAP_STYLE,
+                    default=source.get(CONF_MAP_STYLE, DEFAULT_MAP_STYLE),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=list(MAP_STYLE_KEYS),
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                        translation_key="map_style",
+                    )
+                ),
+                vol.Optional(
+                    CONF_MAP_CUSTOM_STYLE_URL,
+                    default=source.get(CONF_MAP_CUSTOM_STYLE_URL, ""),
+                ): selector.TextSelector(),
+                vol.Optional(
+                    CONF_MAP_CUSTOM_ATTRIBUTION,
+                    default=source.get(CONF_MAP_CUSTOM_ATTRIBUTION, ""),
+                ): selector.TextSelector(),
+            }
+        )
+        return self.async_show_form(
+            step_id="init",
             data_schema=schema,
             errors=errors,
         )

@@ -7,11 +7,11 @@
 
 **TourMetry** is a Home Assistant custom integration that turns vehicle location history from InfluxDB into a clear trip log: routes on a map, duration, distance and average consumption for electric, combustion and plug-in hybrid vehicles.
 
-> **Status: M2.1 – trip analysis with stops and splitting.** TourMetry connects read-only to InfluxDB 1.x, configures vehicles with automatic entity-to-measurement discovery, detects trips with legs and stops, recognises charging and refuelling stops from level changes, and calculates distance, duration and consumption. The map and road matching follow in M3. This is still a pre-beta version; do not rely on it as your only trip log yet.
+> **Status: M3 – map & route display.** TourMetry connects read-only to InfluxDB 1.x, configures vehicles with automatic entity-to-measurement discovery, detects trips with legs and stops, recognises charging and refuelling stops from level changes, calculates distance, duration and consumption, and shows trip routes on an interactive MapLibre map. Optional road map matching and interactive map splitting follow in the next M3 step. This is still a pre-beta version; do not rely on it as your only trip log yet.
 
 ## Features
 
-**Available now (M2.1):**
+**Available now (M3):**
 
 - Sidebar panel for desktop and the Home Assistant Companion App
 - Read-only InfluxDB 1.x connection with connection test and schema discovery
@@ -24,13 +24,17 @@
 - Trip list grouped by day with “load more” pagination (20 trips per page) and expandable inline details (accordion) with metrics, legs, stops and data-quality notes
 - Stop events with dwell clustering; charging and refuelling stops are detected from battery/fuel level rises while parked and shown with duration, added energy/fuel and estimated charging power
 - Merge adjacent trips, split merged journeys into their legs again, and split an individual leg at a detected stop or any track point into two independent trips
+- Interactive MapLibre map with the selected trip route, start/end and stop markers, a legend and automatic OpenFreeMap attribution; list and map side by side on desktop and map above the list on narrow screens
+- Map style options: five built-in OpenFreeMap presets (Liberty default, Positron, Bright, Dark, Fiord) without API key, or a custom/self-hosted MapLibre style URL with attribution
+- If map tiles cannot be loaded, the route stays visible on a plain background with a fallback notice
 - Distance source transparency: odometer delta first, raw GPS track as fallback
 - Separate electric and fuel consumption for PHEVs; merged journeys sum leg energy over total distance
 - German and English UI; metric and imperial display units
 
 **Planned:**
 
-- MapLibre map with optional road map matching (M3)
+- Optional road map matching (OSRM, Valhalla, Mapbox) with explicit external-provider opt-in and raw-track fallback (next M3 step)
+- Interactive map splitting and stop popups (next M3 step)
 - InfluxDB 2.x/3.x adapters and public beta polish (after M3)
 - Configurable per-vehicle detection thresholds
 
@@ -74,6 +78,15 @@ Manual installation: copy `custom_components/tourmetry` into your Home Assistant
 - **Merged journeys:** energy and distance are summed across the merged legs; consumption is total energy divided by total distance, never an average of averages. For PHEVs electric and fuel metrics stay separate.
 - **Merge/split:** open a trip in the panel to merge it with the chronologically previous or next trip, or split a merged journey back into its detected legs. In a leg's detail view, **Split leg** lists notable internal stops and a track point selector; choosing **Split leg here** or **Split at this point** produces two independent trips, which can be merged again if desired. Split points are saved as overrides and re-applied during later syncs.
 - **Pagination:** trips are loaded 20 at a time; **Load more trips** appends older trips while keeping day groups, previous/next merge relationships and detected stops between trips intact.
+
+### Map and tile settings
+
+- **Map:** The trips card shows a MapLibre map next to the trip list (desktop) or above it (narrow screens). By default it previews the newest visible trip and updates when a trip is opened. Start/end, charging/refuelling stops and generic stops between merged legs are marked; charging/refuelling/generic stop markers open a short popup on click.
+- **Built-in tiles:** The style presets use the public [OpenFreeMap](https://openfreemap.org/) instance with OpenStreetMap data. OpenFreeMap is free, requires no API key, sets no cookies and has no request limits; attribution is added automatically by MapLibre and must remain visible. The public OpenStreetMap demo tile server is not used.
+- **Custom style:** Under **Settings → Devices & services → TourMetry → Configure** you can choose a preset or enter a custom/self-hosted MapLibre style URL and attribution. The attribution field is shown on the map and must cover the required map data attribution if the style itself does not contain it.
+- **Privacy:** With the default presets your browser requests map tiles for the visible map area from OpenFreeMap; route coordinates are not sent as part of the tile URL. TourMetry itself collects no telemetry. Choose a custom/self-hosted style if you do not want requests to the public tile instance.
+- **Fallback:** If the style or tiles cannot be loaded within the configured timeout, the map falls back to a plain background and keeps showing the route and markers with a visible notice.
+- **No map matching yet:** M3 first displays the stored GPS tracks. Routing the points to roads with OSRM/Valhalla/Mapbox, external opt-in and map-click splitting are the next M3 steps; matching will default to manual and be configurable.
 
 ### InfluxDB requirements
 

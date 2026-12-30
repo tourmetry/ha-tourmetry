@@ -25,6 +25,7 @@ from .manager import (
     TourmetryManager,
     VehicleNotFoundError,
 )
+from .map_settings import resolve_map_settings
 from .models import EntityBinding
 
 
@@ -49,6 +50,21 @@ def _binding_summary(binding: EntityBinding) -> dict[str, Any]:
         "fields": list(binding.fields),
         "unit": binding.unit,
     }
+
+
+class TourmetrySettingsView(HomeAssistantView):
+    """Return public frontend settings without any secrets."""
+
+    url = "/api/tourmetry/settings"
+    name = "api:tourmetry:settings"
+    requires_auth = True
+
+    async def get(self, request: Any) -> Any:
+        """Return resolved map style settings."""
+        hass = request.app["hass"]
+        entries = hass.config_entries.async_entries(DOMAIN)
+        options = entries[0].options if entries else {}
+        return self.json({"map": resolve_map_settings(options)})
 
 
 class TourmetryVehiclesView(HomeAssistantView):

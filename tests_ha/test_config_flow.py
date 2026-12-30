@@ -15,6 +15,9 @@ from custom_components.tourmetry.const import (
     CONF_BATTERY_LEVEL_ENTITY_ID,
     CONF_DATABASE,
     CONF_ENTITY_BINDINGS,
+    CONF_MAP_CUSTOM_ATTRIBUTION,
+    CONF_MAP_CUSTOM_STYLE_URL,
+    CONF_MAP_STYLE,
     CONF_ODOMETER_ENTITY_ID,
     CONF_PASSWORD,
     CONF_TRACKER_ENTITY_ID,
@@ -24,6 +27,9 @@ from custom_components.tourmetry.const import (
     CONF_VEHICLE_TYPE,
     CONF_VERIFY_SSL,
     DOMAIN,
+    MAP_STYLE_CUSTOM,
+    MAP_STYLE_OPENFREEMAP_DARK,
+    MAP_STYLE_OPENFREEMAP_LIBERTY,
     ROLE_BATTERY_LEVEL,
     ROLE_ODOMETER,
     ROLE_TRACKER,
@@ -498,6 +504,77 @@ async def test_trip_sync_merge_split_and_persistence(
     persisted_merged = reloaded.runtime_data.manager.get_journey(merged["id"])
     assert persisted_merged["merged"] is True
     assert len(persisted_merged["legs"]) == 2
+
+
+async def test_map_options_flow_and_settings_api(
+    hass: HomeAssistant, hass_client: Any
+) -> None:
+    entry = await _create_entry(hass)
+    client = await hass_client()
+
+    response = await client.get("/api/tourmetry/settings")
+    assert response.status == 200
+    payload = await response.json()
+    assert payload["map"]["style"] == MAP_STYLE_OPENFREEMAP_LIBERTY
+    assert payload["map"]["style_url"] == (
+        "https://tiles.openfreemap.org/styles/liberty"
+    )
+    assert payload["map"]["preset"] is True
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_MAP_STYLE: MAP_STYLE_OPENFREEMAP_DARK,
+            CONF_MAP_CUSTOM_STYLE_URL: "",
+            CONF_MAP_CUSTOM_ATTRIBUTION: "",
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    updated = hass.config_entries.async_get_entry(entry.entry_id)
+    assert updated.options[CONF_MAP_STYLE] == MAP_STYLE_OPENFREEMAP_DARK
+
+    response = await client.get("/api/tourmetry/settings")
+    payload = await response.json()
+    assert payload["map"]["style"] == MAP_STYLE_OPENFREEMAP_DARK
+    assert payload["map"]["style_url"] == ("https://tiles.openfreemap.org/styles/dark")
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_MAP_STYLE: MAP_STYLE_CUSTOM,
+            CONF_MAP_CUSTOM_STYLE_URL: "not-a-url",
+            CONF_MAP_CUSTOM_ATTRIBUTION: "",
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_MAP_CUSTOM_STYLE_URL: "invalid_custom_url"}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_MAP_STYLE: MAP_STYLE_CUSTOM,
+            CONF_MAP_CUSTOM_STYLE_URL: "https://maps.example.test/style.json",
+            CONF_MAP_CUSTOM_ATTRIBUTION: "© Example Maps",
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+
+    response = await client.get("/api/tourmetry/settings")
+    payload = await response.json()
+    assert payload["map"] == {
+        "style": MAP_STYLE_CUSTOM,
+        "style_url": "https://maps.example.test/style.json",
+        "attribution": "© Example Maps",
+        "provider": "custom",
+        "preset": False,
+    }
+    assert "password" not in str(payload).lower()
 
 
 async def test_split_leg_api_at_internal_stop(
