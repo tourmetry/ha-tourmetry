@@ -12,8 +12,10 @@ from .const import (
     CONF_TANK_CAPACITY_L,
     CONF_USABLE_BATTERY_KWH,
     CONF_VEHICLE_TYPE,
+    DEFAULT_JOURNEY_PAGE_SIZE,
     DEFAULT_SYNC_DAYS,
     DOMAIN,
+    MAX_JOURNEY_PAGE_SIZE,
     SUBENTRY_TYPE_VEHICLE,
 )
 from .influx import InfluxError
@@ -171,9 +173,19 @@ class TourmetryJourneysView(HomeAssistantView):
             return self.json({"error": "manager_not_ready"}, status_code=503)
 
         try:
-            result = manager.list_journeys(vehicle_id)
+            limit = int(request.query.get("limit", DEFAULT_JOURNEY_PAGE_SIZE))
+            offset = int(request.query.get("offset", 0))
+        except (TypeError, ValueError):
+            return self.json({"error": "invalid_pagination"}, status_code=400)
+        if not 1 <= limit <= MAX_JOURNEY_PAGE_SIZE or offset < 0:
+            return self.json({"error": "invalid_pagination"}, status_code=400)
+
+        try:
+            result = manager.list_journeys(vehicle_id, limit=limit, offset=offset)
         except VehicleNotFoundError:
             return self.json({"error": "vehicle_not_found"}, status_code=404)
+        except JourneyOperationError:
+            return self.json({"error": "invalid_pagination"}, status_code=400)
 
         result["vehicle"] = {
             "id": subentry.subentry_id,
@@ -295,6 +307,57 @@ class TourmetryJourneySplitView(HomeAssistantView):
                 continue
             except JourneyOperationError as err:
                 return self.json({"error": str(err)}, status_code=400)
+            return self.json({"journeys": result})
+
+        return self.json({"error": "journey_not_found"}, status_code=404)
+
+
+class TourmetryLegSplitView(HomeAssistantView):
+    """Split one leg at a stop or timestamp into independent journeys."""
+
+    url = "/api/tourmetry/journeys/{journey_id}/split-leg"
+    name = "api:tourmetry:leg_split"
+    requires_auth = True
+
+    async def post(self, request: Any, journey_id: str) -> Any:
+        """Split a leg inside a journey."""
+        hass = request.app["hass"]
+        try:
+            payload = await request.json()
+        except Exception:
+            return self.json({"error": "invalid_json"}, status_code=400)
+        if not isinstance(payload, dict):
+            return self.json({"error": "invalid_body"}, status_code=400)
+
+        leg_id = payload.get("leg_id")
+        stop_id = payload.get("stop_id")
+        split_at = payload.get("split_at")
+        if not isinstance(leg_id, str) or not leg_id:
+            return self.json({"error": "invalid_leg_id"}, status_code=400)
+        if stop_id is not None and not isinstance(stop_id, str):
+            return self.json({"error": "invalid_stop_id"}, status_code=400)
+        if split_at is not None and not isinstance(split_at, str):
+            return self.json({"error": "invalid_split_at"}, status_code=400)
+        if stop_id is None and split_at is None:
+            return self.json({"error": "missing_split_point"}, status_code=400)
+
+        for entry in hass.config_entries.async_entries(DOMAIN):
+            manager = _manager_for_entry(entry)
+            if manager is None:
+                continue
+            try:
+                result = await manager.async_split_leg(
+                    journey_id,
+                    leg_id,
+                    stop_id=stop_id,
+                    split_at=split_at,
+                )
+            except JourneyNotFoundError:
+                continue
+            except JourneyOperationError as err:
+                return self.json({"error": str(err)}, status_code=400)
+            except InfluxError as err:
+                return self.json({"error": str(err)}, status_code=502)
             return self.json({"journeys": result})
 
         return self.json({"error": "journey_not_found"}, status_code=404)

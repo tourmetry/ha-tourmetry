@@ -76,6 +76,23 @@ interface VehiclePreviewResponse {
   error?: string;
 }
 
+interface JourneyStop {
+  id?: string | null;
+  start: string;
+  end: string;
+  duration_s: number;
+  kind?: string;
+  latitude?: number;
+  longitude?: number;
+  start_point?: [number, number];
+  end_point?: [number, number];
+  electric_gain_pct?: number | null;
+  electric_gain_kwh?: number | null;
+  fuel_gain_pct?: number | null;
+  fuel_gain_l?: number | null;
+  charging_power_kw?: number | null;
+}
+
 interface JourneyLeg {
   id: string;
   start: string;
@@ -91,12 +108,8 @@ interface JourneyLeg {
   fuel_consumption_l_100km?: number | null;
   fuel_estimated?: boolean;
   quality?: string[];
-}
-
-interface JourneyStop {
-  start: string;
-  end: string;
-  duration_s: number;
+  stops?: JourneyStop[];
+  track?: [string, number, number][];
 }
 
 interface Journey {
@@ -121,11 +134,18 @@ interface Journey {
   merged?: boolean;
   stops?: JourneyStop[];
   legs?: JourneyLeg[];
+  previous_journey_id?: string | null;
+  next_journey_id?: string | null;
+  previous_stop?: JourneyStop | null;
 }
 
 interface JourneysResponse {
   journeys?: Journey[];
   vehicle_id?: string;
+  total?: number;
+  limit?: number;
+  offset?: number;
+  has_more?: boolean;
   last_sync?: string | null;
   error?: string;
 }
@@ -192,6 +212,9 @@ interface Copy {
   tripsRefresh: string;
   tripsLastSync: (value: string) => string;
   tripsNeverSynced: string;
+  tripsLoadMore: string;
+  tripsLoadingMore: string;
+  tripsCount: (loaded: number, total: number) => string;
   tripDistance: string;
   tripConsumption: string;
   tripLegs: (count: number) => string;
@@ -211,6 +234,14 @@ interface Copy {
   tripMergePrevious: string;
   tripMergeNext: string;
   tripSplit: string;
+  tripStopCharging: string;
+  tripStopRefueling: string;
+  tripStopBoth: string;
+  tripApprox: string;
+  tripSplitAtStop: string;
+  tripSplitByPoint: string;
+  tripSplitPointPlaceholder: string;
+  tripSplitAtPoint: string;
   tripActionError: string;
   tripActionRunning: string;
   tripQualityLabels: Record<string, string>;
@@ -228,12 +259,15 @@ interface Copy {
 }
 
 const REPOSITORY_URL = "https://github.com/tourmetry/ha-tourmetry";
-const DEFAULT_VERSION = "0.2.0";
+const DEFAULT_VERSION = "0.3.0";
+const JOURNEY_PAGE_SIZE = 20;
+const JOURNEY_MAX_PAGE_SIZE = 200;
+const STOP_NOTABLE_MIN_DURATION_S = 240;
 
 const COPY: Record<Language, Copy> = {
   de: {
     menuLabel: "Menü öffnen",
-    eyebrow: "Home Assistant Integration · Meilenstein 2",
+    eyebrow: "Home Assistant Integration · Meilenstein 2.1",
     heroTitle: "Deine Fahrten. Klar auf der Karte.",
     heroLead:
       "TourMetry macht aus deinem Fahrtenverlauf in InfluxDB ein verständliches Fahrtenbuch: Strecke, Dauer, Distanz und Verbrauch – direkt in Home Assistant.",
@@ -245,7 +279,8 @@ const COPY: Record<Language, Copy> = {
       "InfluxDB 1.x lesend angebunden, inklusive Schema-Erkennung",
       "Fahrzeugprofile mit Entitätenzuordnung und Datenvorschau",
       "Fahrten automatisch erkannt – mit Etappen, Stopps, Distanz und Verbrauch",
-      "Fahrten zusammenführen und wieder auftrennen",
+      "Lade- und Tankstopps anhand der Füllstände erkannt und beziffert",
+      "Fahrten zusammenführen, auftrennen und Etappen manuell teilen",
     ],
     nextTitle: "Wie es weitergeht",
     milestones: [
@@ -299,6 +334,9 @@ const COPY: Record<Language, Copy> = {
     tripsRefresh: "Aktualisieren",
     tripsLastSync: (value) => `Zuletzt synchronisiert: ${value}`,
     tripsNeverSynced: "Noch nicht synchronisiert",
+    tripsLoadMore: "Weitere Fahrten laden",
+    tripsLoadingMore: "Weitere Fahrten werden geladen …",
+    tripsCount: (loaded, total) => `${loaded} von ${total} Fahrten`,
     tripDistance: "Distanz",
     tripConsumption: "Verbrauch",
     tripLegs: (count) => (count === 1 ? "1 Etappe" : `${count} Etappen`),
@@ -318,6 +356,14 @@ const COPY: Record<Language, Copy> = {
     tripMergePrevious: "Mit vorheriger Fahrt verbinden",
     tripMergeNext: "Mit nächster Fahrt verbinden",
     tripSplit: "Auftrennen",
+    tripStopCharging: "Ladestopp",
+    tripStopRefueling: "Tankstopp",
+    tripStopBoth: "Lade- & Tankstopp",
+    tripApprox: "ca.",
+    tripSplitAtStop: "Etappe hier trennen",
+    tripSplitByPoint: "Etappe an einem Punkt trennen",
+    tripSplitPointPlaceholder: "Punkt wählen …",
+    tripSplitAtPoint: "An diesem Punkt trennen",
     tripActionError: "Aktion konnte nicht ausgeführt werden.",
     tripActionRunning: "Wird aktualisiert …",
     tripQualityLabels: {
@@ -340,12 +386,13 @@ const COPY: Record<Language, Copy> = {
     },
     notAvailable: "–",
     repoLink: "Projekt auf GitHub",
-    footer: "M2 · Fahrtenanalyse · Mit Sorgfalt für Home Assistant gebaut",
+    footer:
+      "M2.1 · Fahrtenanalyse & Stopps · Mit Sorgfalt für Home Assistant gebaut",
     privacyNote: "Keine Telemetrie. Deine Standortdaten bleiben in deiner Installation.",
   },
   en: {
     menuLabel: "Open menu",
-    eyebrow: "Home Assistant integration · Milestone 2",
+    eyebrow: "Home Assistant integration · Milestone 2.1",
     heroTitle: "Your trips. Clear on the map.",
     heroLead:
       "TourMetry turns your vehicle history in InfluxDB into a readable trip log: route, duration, distance and consumption — right inside Home Assistant.",
@@ -357,7 +404,8 @@ const COPY: Record<Language, Copy> = {
       "Read-only InfluxDB 1.x connection with schema discovery",
       "Vehicle profiles with entity mapping and data preview",
       "Automatically detected trips with legs, stops, distance and consumption",
-      "Merge trips and split them into legs again",
+      "Charging and refueling stops detected from level changes and quantified",
+      "Merge trips, split them into legs and split individual legs manually",
     ],
     nextTitle: "What comes next",
     milestones: [
@@ -410,6 +458,9 @@ const COPY: Record<Language, Copy> = {
     tripsRefresh: "Refresh",
     tripsLastSync: (value) => `Last synced: ${value}`,
     tripsNeverSynced: "Not synced yet",
+    tripsLoadMore: "Load more trips",
+    tripsLoadingMore: "Loading more trips …",
+    tripsCount: (loaded, total) => `${loaded} of ${total} trips`,
     tripDistance: "Distance",
     tripConsumption: "Consumption",
     tripLegs: (count) => (count === 1 ? "1 leg" : `${count} legs`),
@@ -429,6 +480,14 @@ const COPY: Record<Language, Copy> = {
     tripMergePrevious: "Merge with previous trip",
     tripMergeNext: "Merge with next trip",
     tripSplit: "Split into legs",
+    tripStopCharging: "Charging stop",
+    tripStopRefueling: "Refueling stop",
+    tripStopBoth: "Charging & refueling stop",
+    tripApprox: "approx.",
+    tripSplitAtStop: "Split leg here",
+    tripSplitByPoint: "Split leg at a point",
+    tripSplitPointPlaceholder: "Choose point …",
+    tripSplitAtPoint: "Split at this point",
     tripActionError: "Action failed.",
     tripActionRunning: "Updating …",
     tripQualityLabels: {
@@ -450,7 +509,7 @@ const COPY: Record<Language, Copy> = {
     },
     notAvailable: "–",
     repoLink: "Project on GitHub",
-    footer: "M2 · trip analysis · built with care for Home Assistant",
+    footer: "M2.1 · trip analysis & stops · built with care for Home Assistant",
     privacyNote: "No telemetry. Your location data stays in your installation.",
   },
 };
@@ -522,7 +581,10 @@ export class TourmetryPanel extends LitElement {
     _selectedVehicleId: { state: true },
     _journeys: { state: true },
     _journeysLoading: { state: true },
+    _journeysLoadingMore: { state: true },
     _journeysError: { state: true },
+    _journeysTotal: { state: true },
+    _journeysHasMore: { state: true },
     _lastSync: { state: true },
     _syncRunning: { state: true },
     _syncError: { state: true },
@@ -532,6 +594,8 @@ export class TourmetryPanel extends LitElement {
     _journeyDetailError: { state: true },
     _journeyActionRunning: { state: true },
     _journeyActionError: { state: true },
+    _splitPointLegId: { state: true },
+    _splitPointValue: { state: true },
   };
 
   declare hass?: TourmetryHass;
@@ -544,7 +608,10 @@ export class TourmetryPanel extends LitElement {
   declare _selectedVehicleId?: string;
   declare _journeys?: Journey[];
   declare _journeysLoading?: boolean;
+  declare _journeysLoadingMore?: boolean;
   declare _journeysError?: boolean;
+  declare _journeysTotal?: number;
+  declare _journeysHasMore?: boolean;
   declare _lastSync?: string | null;
   declare _syncRunning?: boolean;
   declare _syncError?: boolean;
@@ -554,6 +621,8 @@ export class TourmetryPanel extends LitElement {
   declare _journeyDetailError?: boolean;
   declare _journeyActionRunning?: boolean;
   declare _journeyActionError?: boolean;
+  declare _splitPointLegId?: string;
+  declare _splitPointValue?: string;
 
   private _vehiclesRequested = false;
   private _journeysRequestId = 0;
@@ -1423,6 +1492,133 @@ export class TourmetryPanel extends LitElement {
       font-weight: 600;
     }
 
+    .timeline-row.stop-row.charging .timeline-kind {
+      background: rgba(15, 159, 143, 0.2);
+      color: var(--tm-teal);
+    }
+
+    .timeline-row.stop-row.refueling .timeline-kind {
+      background: var(--tm-blue-soft);
+      color: var(--tm-blue);
+    }
+
+    .timeline-row.stop-row.charging_refueling .timeline-kind {
+      background: linear-gradient(
+        100deg,
+        rgba(15, 159, 143, 0.2),
+        rgba(47, 111, 237, 0.18)
+      );
+      color: var(--tm-blue);
+    }
+
+    .small-button {
+      min-height: 26px;
+      padding: 2px 10px;
+      font-size: 0.72rem;
+    }
+
+    .leg-stops {
+      display: grid;
+      gap: 6px;
+      margin-left: 12px;
+      padding-left: 10px;
+      border-left: 2px solid var(--tm-teal-soft);
+    }
+
+    .leg-split {
+      margin: 2px 0 6px 14px;
+      color: var(--tm-muted);
+      font-size: 0.8rem;
+    }
+
+    .leg-split summary {
+      cursor: pointer;
+      font-weight: 650;
+    }
+
+    .leg-split-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    .split-point-select {
+      max-width: 100%;
+      min-height: 32px;
+      padding: 4px 8px;
+      border: 1px solid var(--tm-border);
+      border-radius: 10px;
+      background: var(--card-background-color, #ffffff);
+      color: inherit;
+      font: inherit;
+      font-size: 0.8rem;
+    }
+
+    .trips-more {
+      display: flex;
+      justify-content: center;
+      margin-top: 16px;
+    }
+
+    .day-stop-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px 14px;
+      margin: -2px 0 2px 14px;
+      padding: 7px 12px;
+      border-left: 3px solid var(--tm-border);
+      border-radius: 0 12px 12px 0;
+      background: color-mix(
+        in srgb,
+        var(--primary-background-color, #f3f6f8) 48%,
+        transparent
+      );
+      color: var(--tm-muted);
+      font-size: 0.8rem;
+    }
+
+    .day-stop-row.charging {
+      border-left-color: var(--tm-teal);
+      background: color-mix(in srgb, var(--tm-teal-soft) 65%, transparent);
+    }
+
+    .day-stop-row.refueling {
+      border-left-color: var(--tm-blue);
+      background: color-mix(in srgb, var(--tm-blue-soft) 55%, transparent);
+    }
+
+    .day-stop-row.charging_refueling {
+      border-left-color: var(--tm-blue);
+      background: linear-gradient(
+        90deg,
+        color-mix(in srgb, var(--tm-teal-soft) 65%, transparent),
+        color-mix(in srgb, var(--tm-blue-soft) 55%, transparent)
+      );
+    }
+
+    .day-stop-main {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .day-stop-kind {
+      color: var(--primary-text-color, #1f2933);
+      font-weight: 750;
+    }
+
+    .day-stop-values {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 12px;
+      font-variant-numeric: tabular-nums;
+    }
+
     .system-grid {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1578,7 +1774,12 @@ export class TourmetryPanel extends LitElement {
       this._journeyDetailError = false;
       this._journeyActionError = false;
       this._journeys = undefined;
+      this._journeysTotal = undefined;
+      this._journeysHasMore = false;
+      this._journeysLoadingMore = false;
       this._lastSync = undefined;
+      this._splitPointLegId = undefined;
+      this._splitPointValue = undefined;
     }
     await Promise.all([
       this._loadPreview(vehicleId),
@@ -1623,15 +1824,19 @@ export class TourmetryPanel extends LitElement {
   private async _loadJourneys(
     vehicleId: string,
     allowAutoSync = false,
+    limit = JOURNEY_PAGE_SIZE,
   ): Promise<void> {
     const requestId = ++this._journeysRequestId;
     this._journeysLoading = true;
+    this._journeysLoadingMore = false;
     this._journeysError = false;
 
     const callApi = this.hass?.callApi;
     if (typeof callApi !== "function") {
       if (requestId === this._journeysRequestId) {
         this._journeys = [];
+        this._journeysTotal = 0;
+        this._journeysHasMore = false;
         this._lastSync = null;
         this._journeysLoading = false;
       }
@@ -1643,7 +1848,9 @@ export class TourmetryPanel extends LitElement {
       const response = (await callApi.call(
         this.hass,
         "GET",
-        `tourmetry/vehicles/${encodeURIComponent(vehicleId)}/journeys`,
+        `tourmetry/vehicles/${encodeURIComponent(
+          vehicleId,
+        )}/journeys?limit=${limit}&offset=0`,
       )) as JourneysResponse;
       if (
         requestId !== this._journeysRequestId ||
@@ -1657,7 +1864,14 @@ export class TourmetryPanel extends LitElement {
       const journeys = Array.isArray(response?.journeys)
         ? response.journeys
         : [];
+      const total =
+        typeof response?.total === "number" ? response.total : journeys.length;
       this._journeys = journeys;
+      this._journeysTotal = total;
+      this._journeysHasMore =
+        typeof response?.has_more === "boolean"
+          ? response.has_more
+          : journeys.length < total;
       this._lastSync = response?.last_sync ?? null;
       this._syncError = false;
       if (
@@ -1696,6 +1910,80 @@ export class TourmetryPanel extends LitElement {
     }
   }
 
+  private async _refreshJourneys(vehicleId: string): Promise<void> {
+    const loadedCount = this._journeys?.length ?? 0;
+    const limit = Math.min(
+      JOURNEY_MAX_PAGE_SIZE,
+      Math.max(JOURNEY_PAGE_SIZE, loadedCount + 2),
+    );
+    await this._loadJourneys(vehicleId, false, limit);
+  }
+
+  private async _loadMoreJourneys(): Promise<void> {
+    const vehicleId = this._selectedVehicleId;
+    const callApi = this.hass?.callApi;
+    if (
+      !vehicleId ||
+      !callApi ||
+      this._journeysHasMore !== true ||
+      this._journeysLoading === true ||
+      this._journeysLoadingMore === true ||
+      this._syncRunning === true
+    ) {
+      return;
+    }
+
+    const requestId = this._journeysRequestId;
+    const offset = this._journeys?.length ?? 0;
+    this._journeysLoadingMore = true;
+    this._journeysError = false;
+    try {
+      const response = (await callApi.call(
+        this.hass,
+        "GET",
+        `tourmetry/vehicles/${encodeURIComponent(
+          vehicleId,
+        )}/journeys?limit=${JOURNEY_PAGE_SIZE}&offset=${offset}`,
+      )) as JourneysResponse;
+      if (
+        requestId !== this._journeysRequestId ||
+        this._selectedVehicleId !== vehicleId
+      ) {
+        return;
+      }
+      if (response?.error) {
+        throw new Error(response.error);
+      }
+      const page = Array.isArray(response?.journeys) ? response.journeys : [];
+      const existing = this._journeys ?? [];
+      const existingIds = new Set(existing.map((journey) => journey.id));
+      const appended = page.filter((journey) => !existingIds.has(journey.id));
+      this._journeys = [...existing, ...appended];
+      this._journeysTotal =
+        typeof response?.total === "number"
+          ? response.total
+          : this._journeys.length;
+      this._journeysHasMore =
+        typeof response?.has_more === "boolean"
+          ? response.has_more
+          : this._journeys.length < this._journeysTotal;
+    } catch {
+      if (
+        requestId === this._journeysRequestId &&
+        this._selectedVehicleId === vehicleId
+      ) {
+        this._journeysError = true;
+      }
+    } finally {
+      if (
+        requestId === this._journeysRequestId &&
+        this._selectedVehicleId === vehicleId
+      ) {
+        this._journeysLoadingMore = false;
+      }
+    }
+  }
+
   private async _syncVehicle(vehicleId: string): Promise<void> {
     if (this._syncRunning) {
       return;
@@ -1730,7 +2018,7 @@ export class TourmetryPanel extends LitElement {
     }
 
     if (success && this._selectedVehicleId === vehicleId) {
-      await this._loadJourneys(vehicleId);
+      await this._refreshJourneys(vehicleId);
       if (this._selectedJourneyId) {
         await this._loadJourneyDetail(this._selectedJourneyId);
       }
@@ -1791,9 +2079,15 @@ export class TourmetryPanel extends LitElement {
 
   private async _mergeJourney(direction: -1 | 1): Promise<void> {
     const currentId = this._selectedJourneyId;
-    const neighbor = this._neighborJourney(direction);
-    const vehicleId =
-      this._selectedVehicleId ?? this._journeyDetail?.vehicle_id;
+    const detail = this._journeyDetail;
+    const neighborId =
+      direction < 0
+        ? detail?.previous_journey_id
+        : detail?.next_journey_id;
+    const neighbor = neighborId
+      ? { id: neighborId }
+      : this._neighborJourney(direction);
+    const vehicleId = this._selectedVehicleId ?? detail?.vehicle_id;
     const callApi = this.hass?.callApi;
     if (
       !currentId ||
@@ -1819,7 +2113,7 @@ export class TourmetryPanel extends LitElement {
       }
       const mergedId = response?.journey?.id ?? currentId;
       if (vehicleId) {
-        await this._loadJourneys(vehicleId);
+        await this._refreshJourneys(vehicleId);
       }
       await this._loadJourneyDetail(mergedId);
     } catch {
@@ -1856,8 +2150,70 @@ export class TourmetryPanel extends LitElement {
       }
       const firstId = response?.journeys?.[0]?.id;
       if (vehicleId) {
-        await this._loadJourneys(vehicleId);
+        await this._refreshJourneys(vehicleId);
       }
+      const nextId = firstId ?? this._journeys?.[0]?.id;
+      if (nextId) {
+        await this._loadJourneyDetail(nextId);
+      }
+    } catch {
+      this._journeyActionError = true;
+    } finally {
+      this._journeyActionRunning = false;
+    }
+  }
+
+  private _handleSplitPointChange(legId: string, event: Event): void {
+    const select = event.target as HTMLSelectElement | null;
+    const value = select?.value ?? "";
+    this._splitPointLegId = value ? legId : undefined;
+    this._splitPointValue = value || undefined;
+  }
+
+  private async _splitLeg(
+    legId: string,
+    options: { stopId?: string; splitAt?: string },
+  ): Promise<void> {
+    const journeyId = this._selectedJourneyId;
+    const vehicleId =
+      this._selectedVehicleId ?? this._journeyDetail?.vehicle_id;
+    const callApi = this.hass?.callApi;
+    if (
+      !journeyId ||
+      !callApi ||
+      this._journeyActionRunning ||
+      this._syncRunning
+    ) {
+      return;
+    }
+
+    const payload: Record<string, string> = { leg_id: legId };
+    if (options.stopId) {
+      payload.stop_id = options.stopId;
+    } else if (options.splitAt) {
+      payload.split_at = options.splitAt;
+    } else {
+      return;
+    }
+
+    this._journeyActionRunning = true;
+    this._journeyActionError = false;
+    try {
+      const response = (await callApi.call(
+        this.hass,
+        "POST",
+        `tourmetry/journeys/${encodeURIComponent(journeyId)}/split-leg`,
+        payload,
+      )) as SplitResponse;
+      if (response?.error) {
+        throw new Error(response.error);
+      }
+      const firstId = response?.journeys?.[0]?.id;
+      if (vehicleId) {
+        await this._refreshJourneys(vehicleId);
+      }
+      this._splitPointLegId = undefined;
+      this._splitPointValue = undefined;
       const nextId = firstId ?? this._journeys?.[0]?.id;
       if (nextId) {
         await this._loadJourneyDetail(nextId);
@@ -2093,6 +2449,92 @@ export class TourmetryPanel extends LitElement {
     return parts.length > 0 ? parts.join(" · ") : this.copy.notAvailable;
   }
 
+  private _stopKindLabel(stop: JourneyStop): string {
+    if (stop.kind === "charging") {
+      return this.copy.tripStopCharging;
+    }
+    if (stop.kind === "refueling") {
+      return this.copy.tripStopRefueling;
+    }
+    if (stop.kind === "charging_refueling") {
+      return this.copy.tripStopBoth;
+    }
+    return this.copy.tripStopLabel;
+  }
+
+  private _stopKindClass(stop: JourneyStop): string {
+    if (
+      stop.kind === "charging" ||
+      stop.kind === "refueling" ||
+      stop.kind === "charging_refueling"
+    ) {
+      return stop.kind;
+    }
+    return "stop";
+  }
+
+  private _isNotableStop(stop: JourneyStop): boolean {
+    return (
+      stop.kind !== undefined && stop.kind !== "stop"
+    ) || stop.duration_s >= STOP_NOTABLE_MIN_DURATION_S;
+  }
+
+  private _formatStopRange(stop: JourneyStop): string {
+    if (this._dayKey(stop.start) === this._dayKey(stop.end)) {
+      return `${this._formatTime(stop.start)} – ${this._formatTime(stop.end)}`;
+    }
+    return `${this._formatTimestamp(stop.start)} – ${this._formatTimestamp(
+      stop.end,
+    )}`;
+  }
+
+  private _stopValues(stop: JourneyStop): string[] {
+    const values: string[] = [];
+    if (
+      typeof stop.electric_gain_kwh === "number" &&
+      Number.isFinite(stop.electric_gain_kwh)
+    ) {
+      const percent =
+        typeof stop.electric_gain_pct === "number"
+          ? ` (${this._formatNumber(stop.electric_gain_pct, 0)} %)`
+          : "";
+      values.push(`+${this._formatEnergy(stop.electric_gain_kwh)}${percent}`);
+    } else if (
+      typeof stop.electric_gain_pct === "number" &&
+      Number.isFinite(stop.electric_gain_pct)
+    ) {
+      values.push(`+${this._formatNumber(stop.electric_gain_pct, 0)} %`);
+    }
+    if (
+      typeof stop.fuel_gain_l === "number" &&
+      Number.isFinite(stop.fuel_gain_l)
+    ) {
+      const percent =
+        typeof stop.fuel_gain_pct === "number"
+          ? ` (${this._formatNumber(stop.fuel_gain_pct, 0)} %)`
+          : "";
+      values.push(`+${this._formatFuelVolume(stop.fuel_gain_l)}${percent}`);
+    } else if (
+      typeof stop.fuel_gain_pct === "number" &&
+      Number.isFinite(stop.fuel_gain_pct)
+    ) {
+      values.push(`+${this._formatNumber(stop.fuel_gain_pct, 0)} %`);
+    }
+    if (
+      typeof stop.charging_power_kw === "number" &&
+      Number.isFinite(stop.charging_power_kw)
+    ) {
+      values.push(
+        `${this.copy.tripApprox} ${this._formatNumber(
+          stop.charging_power_kw,
+          0,
+        )} kW`,
+      );
+    }
+    values.push(this._formatDuration(stop.duration_s));
+    return values;
+  }
+
   private _journeyShowsElectric(journey: Journey): boolean {
     const type =
       journey.vehicle_type ??
@@ -2281,8 +2723,12 @@ export class TourmetryPanel extends LitElement {
 
   private _renderJourneyDetail(journey: JourneyDetailResponse) {
     const copy = this.copy;
-    const previous = this._neighborJourney(-1);
-    const next = this._neighborJourney(1);
+    const previousId =
+      journey.previous_journey_id ??
+      this._neighborJourney(-1)?.id ??
+      null;
+    const nextId =
+      journey.next_journey_id ?? this._neighborJourney(1)?.id ?? null;
     const legs = [...(journey.legs ?? [])].sort((a, b) =>
       a.start.localeCompare(b.start),
     );
@@ -2294,7 +2740,7 @@ export class TourmetryPanel extends LitElement {
     const showFuel = this._journeyShowsFuel(journey);
     const actionBusy =
       this._journeyActionRunning === true || this._syncRunning === true;
-    const canMerge = previous !== undefined || next !== undefined;
+    const canMerge = previousId !== null || nextId !== null;
     const canSplit = journey.merged === true || legs.length > 1;
 
     return html`
@@ -2316,7 +2762,7 @@ export class TourmetryPanel extends LitElement {
         ${canMerge || canSplit
           ? html`
               <div class="trip-actions">
-                ${previous
+                ${previousId !== null
                   ? html`
                       <button
                         class="ghost-button"
@@ -2328,7 +2774,7 @@ export class TourmetryPanel extends LitElement {
                       </button>
                     `
                   : nothing}
-                ${next
+                ${nextId !== null
                   ? html`
                       <button
                         class="ghost-button"
@@ -2435,8 +2881,12 @@ export class TourmetryPanel extends LitElement {
               <div class="trip-timeline">
                 <h4>${copy.tripTimeline}</h4>
                 <div class="timeline">
-                  ${legs.map(
-                    (leg, index) => html`
+                  ${legs.map((leg, index) => {
+                    const internalStops = (leg.stops ?? []).filter((stop) =>
+                      this._isNotableStop(stop),
+                    );
+                    const candidatePoints = (leg.track ?? []).slice(1, -2);
+                    return html`
                       <div class="timeline-row">
                         <div class="timeline-main">
                           <span class="timeline-kind"
@@ -2453,30 +2903,124 @@ export class TourmetryPanel extends LitElement {
                           <span>${this._legConsumption(leg)}</span>
                         </div>
                       </div>
+                      ${internalStops.length > 0
+                        ? html`
+                            <div class="leg-stops">
+                              ${internalStops.map(
+                                (stop) => html`
+                                  <div
+                                    class="timeline-row stop-row leg-stop-row ${this._stopKindClass(
+                                      stop,
+                                    )}"
+                                  >
+                                    <div class="timeline-main">
+                                      <span class="timeline-kind"
+                                        >${this._stopKindLabel(stop)}</span
+                                      >
+                                      <span class="timeline-time"
+                                        >${this._formatStopRange(stop)}</span
+                                      >
+                                    </div>
+                                    <div class="timeline-values">
+                                      ${this._stopValues(stop).map(
+                                        (value) => html`<span>${value}</span>`,
+                                      )}
+                                      ${stop.id
+                                        ? html`
+                                            <button
+                                              class="ghost-button small-button"
+                                              type="button"
+                                              ?disabled=${actionBusy}
+                                              @click=${() =>
+                                                void this._splitLeg(leg.id, {
+                                                  stopId:
+                                                    stop.id ?? undefined,
+                                                })}
+                                            >
+                                              ${copy.tripSplitAtStop}
+                                            </button>
+                                          `
+                                        : nothing}
+                                    </div>
+                                  </div>
+                                `,
+                              )}
+                            </div>
+                          `
+                        : nothing}
+                      ${candidatePoints.length > 0
+                        ? html`
+                            <details class="leg-split">
+                              <summary>${copy.tripSplitByPoint}</summary>
+                              <div class="leg-split-controls">
+                                <select
+                                  class="split-point-select"
+                                  @change=${(event: Event) =>
+                                    this._handleSplitPointChange(leg.id, event)}
+                                >
+                                  <option value="">
+                                    ${copy.tripSplitPointPlaceholder}
+                                  </option>
+                                  ${candidatePoints.map((point) => {
+                                    const value = point[0];
+                                    const selected =
+                                      this._splitPointLegId === leg.id &&
+                                      this._splitPointValue === value;
+                                    return html`
+                                      <option
+                                        value=${value}
+                                        ?selected=${selected}
+                                      >
+                                        ${this._formatTime(value)} ·
+                                        ${point[1].toFixed(5)},
+                                        ${point[2].toFixed(5)}
+                                      </option>
+                                    `;
+                                  })}
+                                </select>
+                                <button
+                                  class="ghost-button small-button"
+                                  type="button"
+                                  ?disabled=${actionBusy ||
+                                  this._splitPointLegId !== leg.id ||
+                                  !this._splitPointValue}
+                                  @click=${() =>
+                                    this._splitLeg(leg.id, {
+                                      splitAt:
+                                        this._splitPointValue ?? undefined,
+                                    })}
+                                >
+                                  ${copy.tripSplitAtPoint}
+                                </button>
+                              </div>
+                            </details>
+                          `
+                        : nothing}
                       ${index < legs.length - 1 && stops[index]
                         ? html`
-                            <div class="timeline-row stop-row">
+                            <div
+                              class="timeline-row stop-row ${this._stopKindClass(
+                                stops[index],
+                              )}"
+                            >
                               <div class="timeline-main">
                                 <span class="timeline-kind"
-                                  >${copy.tripStopLabel}</span
+                                  >${this._stopKindLabel(stops[index])}</span
                                 >
                                 <span class="timeline-time"
-                                  >${this._formatTime(stops[index].start)} –
-                                  ${this._formatTime(stops[index].end)}</span
+                                  >${this._formatStopRange(stops[index])}</span
                                 >
                               </div>
                               <div class="timeline-values">
-                                <span
-                                  >${this._formatDuration(
-                                    stops[index].duration_s,
-                                  )}</span
-                                >
+                                ${this._stopValues(stops[index]).map(
+                                  (value) => html`<span>${value}</span>`,
+                                )}
                               </div>
                             </div>
                           `
                         : nothing}
-                    `,
-                  )}
+                    `;
+                  })}
                 </div>
               </div>
             `
@@ -2580,6 +3124,13 @@ export class TourmetryPanel extends LitElement {
       this._lastSync == null
         ? copy.tripsNeverSynced
         : copy.tripsLastSync(this._formatTimestamp(this._lastSync));
+    const countText =
+      typeof this._journeysTotal === "number"
+        ? copy.tripsCount(journeys.length, this._journeysTotal)
+        : "";
+    const statusText = [lastSyncText, countText]
+      .filter((part) => part.length > 0)
+      .join(" · ");
 
     return html`
       <div class="trips-panel">
@@ -2592,7 +3143,7 @@ export class TourmetryPanel extends LitElement {
                   : copy.tripsLoading}
               </p>
             `
-          : html`<p class="trips-status">${lastSyncText}</p>`}
+          : html`<p class="trips-status">${statusText}</p>`}
         ${this._journeysError === true
           ? html`<p class="trips-status trips-error">${copy.tripsError}</p>`
           : nothing}
@@ -2611,6 +3162,7 @@ export class TourmetryPanel extends LitElement {
                   ${group.journeys.map((journey) => {
                     const selected =
                       this._selectedJourneyId === journey.id;
+                    const previousStop = journey.previous_stop;
                     return html`
                       <button
                         class="journey-item ${selected ? "selected" : ""}"
@@ -2665,6 +3217,29 @@ export class TourmetryPanel extends LitElement {
                           </span>
                         </span>
                       </button>
+                      ${previousStop
+                        ? html`
+                            <div
+                              class="day-stop-row ${this._stopKindClass(
+                                previousStop,
+                              )}"
+                            >
+                              <div class="day-stop-main">
+                                <span class="day-stop-kind"
+                                  >${this._stopKindLabel(previousStop)}</span
+                                >
+                                <span
+                                  >${this._formatStopRange(previousStop)}</span
+                                >
+                              </div>
+                              <div class="day-stop-values">
+                                ${this._stopValues(previousStop).map(
+                                  (value) => html`<span>${value}</span>`,
+                                )}
+                              </div>
+                            </div>
+                          `
+                        : nothing}
                     `;
                   })}
                 </div>
@@ -2672,6 +3247,26 @@ export class TourmetryPanel extends LitElement {
             `,
           )}
         </div>
+
+        ${this._journeysHasMore === true
+          ? html`
+              <div class="trips-more">
+                <button
+                  class="ghost-button"
+                  type="button"
+                  ?disabled=${this._journeysLoadingMore === true ||
+                  this._journeysLoading === true ||
+                  this._journeyActionRunning === true ||
+                  this._syncRunning === true}
+                  @click=${() => void this._loadMoreJourneys()}
+                >
+                  ${this._journeysLoadingMore === true
+                    ? copy.tripsLoadingMore
+                    : copy.tripsLoadMore}
+                </button>
+              </div>
+            `
+          : nothing}
 
         ${this._journeyActionRunning === true
           ? html`<p class="trips-status">${copy.tripActionRunning}</p>`
@@ -2731,7 +3326,7 @@ export class TourmetryPanel extends LitElement {
               <span class="wordmark">Tour<strong>Metry</strong></span>
             </a>
           </div>
-          <span class="stage-pill">M2</span>
+          <span class="stage-pill">M2.1</span>
         </header>
 
         <main>
@@ -2745,7 +3340,7 @@ export class TourmetryPanel extends LitElement {
                 ${this._previewError ? copy.statusPillError : copy.statusPill}
               </span>
               <span class="chip">Home Assistant</span>
-              <span class="chip">M2 · ${version}</span>
+              <span class="chip">M2.1 · ${version}</span>
             </div>
           </section>
 

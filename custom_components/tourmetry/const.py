@@ -6,7 +6,7 @@ from typing import Final
 
 DOMAIN: Final = "tourmetry"
 BRAND_NAME: Final = "TourMetry"
-VERSION: Final = "0.2.0"
+VERSION: Final = "0.3.0"
 
 REPOSITORY_URL: Final = "https://github.com/tourmetry/ha-tourmetry"
 
@@ -73,11 +73,31 @@ PREVIEW_LIMIT: Final = 5
 STORAGE_VERSION: Final = 1
 DEFAULT_SYNC_DAYS: Final = 30
 MAX_SYNC_DAYS: Final = 3650
+DEFAULT_JOURNEY_PAGE_SIZE: Final = 20
+MAX_JOURNEY_PAGE_SIZE: Final = 200
 BOUNDARY_TOLERANCE_S: Final = 600.0
 MOVING_MIN_DISTANCE_M: Final = 150.0
 STOP_THRESHOLD_MINUTES: Final = 15
 MIN_TRIP_DURATION_S: Final = 120.0
 MIN_TRIP_DISTANCE_M: Final = 300.0
+
+# Stop events and charging/refuelling detection
+STOP_DETECTION_MIN_DURATION_S: Final = 120.0
+STOP_CLUSTER_RADIUS_M: Final = 500.0
+STOP_CLUSTER_GAP_S: Final = 300.0
+MAX_STOP_EVENT_DURATION_S: Final = 4 * 3600.0
+STOP_NOTABLE_MIN_DURATION_S: Final = 240.0
+CHARGING_MIN_PERCENT: Final = 3.0
+CHARGING_MIN_KWH: Final = 1.0
+CHARGING_PCT_ONLY_MIN_PERCENT: Final = 5.0
+REFUEL_MIN_PERCENT: Final = 5.0
+REFUEL_MIN_LITERS: Final = 2.0
+REFUEL_VOLUME_ONLY_MIN_LITERS: Final = 3.0
+
+STOP_KIND_STOP: Final = "stop"
+STOP_KIND_CHARGING: Final = "charging"
+STOP_KIND_REFUELING: Final = "refueling"
+STOP_KIND_BOTH: Final = "charging_refueling"
 
 QUALITY_GPS_DISTANCE_FALLBACK: Final = "gps_distance_fallback"
 QUALITY_ODOMETER_MISSING: Final = "odometer_missing"

@@ -7,11 +7,11 @@
 
 **TourMetry** is a Home Assistant custom integration that turns vehicle location history from InfluxDB into a clear trip log: routes on a map, duration, distance and average consumption for electric, combustion and plug-in hybrid vehicles.
 
-> **Status: M2 – trip analysis.** TourMetry connects read-only to InfluxDB 1.x, configures vehicles with automatic entity-to-measurement discovery, detects trips with legs and stops, and calculates distance, duration and consumption. The map and road matching follow in M3. This is still a pre-beta version; do not rely on it as your only trip log yet.
+> **Status: M2.1 – trip analysis with stops and splitting.** TourMetry connects read-only to InfluxDB 1.x, configures vehicles with automatic entity-to-measurement discovery, detects trips with legs and stops, recognises charging and refuelling stops from level changes, and calculates distance, duration and consumption. The map and road matching follow in M3. This is still a pre-beta version; do not rely on it as your only trip log yet.
 
 ## Features
 
-**Available now (M2):**
+**Available now (M2.1):**
 
 - Sidebar panel for desktop and the Home Assistant Companion App
 - Read-only InfluxDB 1.x connection with connection test and schema discovery
@@ -21,10 +21,11 @@
 - Optional manual battery/tank capacities (no default capacities are assumed)
 - Automatic trip detection from tracker data with segmentation into legs at longer stops
 - Local Home Assistant cache for derived trips (30-day refresh window, no writes to InfluxDB)
-- Trip list grouped by day and a detail view with metrics, legs, stops and data-quality notes
+- Trip list grouped by day with “load more” pagination (20 trips per page) and a detail view with metrics, legs, stops and data-quality notes
+- Stop events with dwell clustering; charging and refuelling stops are detected from battery/fuel level rises while parked and shown with duration, added energy/fuel and estimated charging power
+- Merge adjacent trips, split merged journeys into their legs again, and split an individual leg at a detected stop or any track point into two independent trips
 - Distance source transparency: odometer delta first, raw GPS track as fallback
 - Separate electric and fuel consumption for PHEVs; merged journeys sum leg energy over total distance
-- Merge adjacent trips and split merged journeys into their legs again
 - German and English UI; metric and imperial display units
 
 **Planned:**
@@ -64,11 +65,14 @@ Manual installation: copy `custom_components/tourmetry` into your Home Assistant
 ### Trip detection and metrics
 
 - **Detection defaults:** consecutive tracker points more than 150 m apart count as movement. Movement phases are grouped into a leg while stops are shorter than 15 minutes; longer stops split the trip into separate legs. Episodes shorter than 2 minutes or 300 metres are ignored. Repeated identical coordinates are collapsed while keeping their dwell time.
-- **Sync:** the first sync reads the last 30 days from InfluxDB. Each manual **Sync now** refreshes that window, re-detects legs and stores derived trips in Home Assistant's local storage. Merge/split decisions are kept across syncs and restarts. No raw history is written back to InfluxDB.
+- **Stop events:** stationary dwells of at least 2 minutes are detected. Nearby dwells within 500 m and 5 minutes of each other are clustered into one stop, so a short stop with a parking manoeuvre is not fragmented. Stops shorter than 4 hours are stored with duration and position.
+- **Charging and refuelling stops:** for EV/PHEV battery level and ICE/PHEV fuel level, TourMetry compares readings at the start and end of a stop. A battery rise of at least 3 % and 1 kWh (or 5 % without a configured capacity) marks a charging stop; a fuel rise of at least 5 % and 2 litres (or 3 litres with direct volume units) marks a refuelling stop. Such stops split the trip even when they are shorter than 15 minutes. The panel shows duration, added kWh/litres and, for charging, an approximate average charging power. Generic stops inside a leg are shown in the leg details if they last at least 4 minutes.
+- **Sync:** the first sync reads the last 30 days from InfluxDB. Each manual **Sync now** refreshes that window, re-detects legs and stops and stores derived trips in Home Assistant's local storage. Merge/split decisions and manual leg splits are kept across syncs and restarts. No raw history is written back to InfluxDB.
 - **Distance:** TourMetry prefers the difference between odometer readings around the leg boundaries. If no plausible odometer delta is available, it falls back to the summed GPS track distance and adds a visible quality note. Road-matched distance joins as an additional source in M3.
 - **Consumption:** for level sensors in `%`, the drop between leg boundaries is multiplied by the manually configured usable battery capacity (kWh) or tank capacity (litres). Direct energy (`kWh`, `Wh`) and volume (`L`, `gal`) units are also supported. Daily counter entities are never used as per-trip values.
 - **Merged journeys:** energy and distance are summed across the merged legs; consumption is total energy divided by total distance, never an average of averages. For PHEVs electric and fuel metrics stay separate.
-- **Merge/split:** open a trip in the panel to merge it with the chronologically previous or next trip, or split a merged journey back into its detected legs.
+- **Merge/split:** open a trip in the panel to merge it with the chronologically previous or next trip, or split a merged journey back into its detected legs. In a leg's detail view, detected stops can be expanded and split with **Split leg here**; a collapsed point selector also allows splitting at any stored track point. Splitting a leg produces two independent trips, which can be merged again if desired. Split points are saved as overrides and re-applied during later syncs.
+- **Pagination:** trips are loaded 20 at a time; **Load more trips** appends older trips while keeping day groups, previous/next merge relationships and detected stops between trips intact.
 
 ### InfluxDB requirements
 

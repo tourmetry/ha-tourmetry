@@ -15,6 +15,8 @@ from custom_components.tourmetry.const import (
     ROLE_BATTERY_LEVEL,
     ROLE_ODOMETER,
     ROLE_TRACKER,
+    STOP_KIND_CHARGING,
+    STOP_KIND_STOP,
     SUBENTRY_TYPE_VEHICLE,
     VEHICLE_TYPE_EV,
 )
@@ -264,13 +266,11 @@ def test_merge_adjacent_journeys_and_split_again() -> None:
     assert merged["end"] == _at(38).isoformat()
     assert merged["total_duration_s"] == 33 * 60
     assert merged["driving_duration_s"] == 15 * 60
-    assert merged["stops"] == [
-        {
-            "start": _at(12).isoformat(),
-            "end": _at(30).isoformat(),
-            "duration_s": 18 * 60,
-        }
-    ]
+    assert len(merged["stops"]) == 1
+    assert merged["stops"][0]["start"] == _at(12).isoformat()
+    assert merged["stops"][0]["end"] == _at(30).isoformat()
+    assert merged["stops"][0]["duration_s"] == 18 * 60
+    assert merged["stops"][0]["kind"] == "stop"
     assert merged["distance_m"] == 5000.0
     assert merged["electric_energy_kwh"] == 9.0
     assert merged["electric_consumption_kwh_100km"] == 180.0
@@ -356,3 +356,249 @@ def test_unknown_vehicle_and_invalid_days() -> None:
         asyncio.run(manager.async_sync_vehicle("unknown", days=1, now=NOW))
     with pytest.raises(JourneyOperationError):
         asyncio.run(manager.async_sync_vehicle("vehicle-1", days=0, now=NOW))
+
+
+def _charging_or_generic_data(*, charging: bool) -> dict[str, list[PreviewPoint]]:
+    battery_values = (
+        [(0, 82.0), (4, 80.0), (14, 92.0), (18.5, 90.0)]
+        if charging
+        else [(0, 84.0), (4, 80.0), (10, 78.0), (18.5, 76.0)]
+    )
+    return {
+        ROLE_TRACKER: [
+            _tracker_point(_at(0), 50.0),
+            _tracker_point(_at(5), 50.01),
+            _tracker_point(_at(15), 50.01),
+            _tracker_point(_at(20), 50.02),
+        ],
+        ROLE_ODOMETER: [
+            _value_point(_at(0), 100.0),
+            _value_point(_at(5), 101.0),
+            _value_point(_at(15), 101.0),
+            _value_point(_at(20), 102.0),
+        ],
+        ROLE_BATTERY_LEVEL: [
+            _value_point(_at(minutes), value) for minutes, value in battery_values
+        ],
+    }
+
+
+def test_pagination_neighbors_and_previous_stops() -> None:
+    manager, _ = _manager()
+    asyncio.run(manager.async_load())
+    asyncio.run(manager.async_sync_vehicle("vehicle-1", days=1, now=NOW))
+
+    first_page = manager.list_journeys("vehicle-1", limit=2, offset=0)
+    assert first_page["total"] == 3
+    assert first_page["limit"] == 2
+    assert first_page["offset"] == 0
+    assert first_page["has_more"] is True
+    assert len(first_page["journeys"]) == 2
+
+    second_page = manager.list_journeys("vehicle-1", limit=2, offset=2)
+    assert second_page["total"] == 3
+    assert second_page["has_more"] is False
+    assert len(second_page["journeys"]) == 1
+
+    all_journeys = sorted(
+        first_page["journeys"] + second_page["journeys"],
+        key=lambda journey: journey["start"],
+    )
+    assert [journey["previous_journey_id"] for journey in all_journeys] == [
+        None,
+        all_journeys[0]["id"],
+        all_journeys[1]["id"],
+    ]
+    assert [journey["next_journey_id"] for journey in all_journeys] == [
+        all_journeys[1]["id"],
+        all_journeys[2]["id"],
+        None,
+    ]
+    assert all_journeys[0]["previous_stop"] is None
+    assert all_journeys[1]["previous_stop"]["kind"] == STOP_KIND_STOP
+    assert all_journeys[1]["previous_stop"]["duration_s"] == 18 * 60
+    assert all_journeys[2]["previous_stop"]["duration_s"] == 17 * 60
+
+    detail = manager.get_journey(all_journeys[1]["id"])
+    assert detail["previous_journey_id"] == all_journeys[0]["id"]
+    assert detail["next_journey_id"] == all_journeys[2]["id"]
+    assert "track" in detail["legs"][0]
+    assert "track" not in first_page["journeys"][0]["legs"][0]
+
+    with pytest.raises(JourneyOperationError):
+        manager.list_journeys("vehicle-1", limit=0)
+    with pytest.raises(JourneyOperationError):
+        manager.list_journeys("vehicle-1", offset=-1)
+
+
+def test_sync_auto_splits_short_charging_stop() -> None:
+    manager, _ = _manager(client=FakeClient(_charging_or_generic_data(charging=True)))
+    asyncio.run(manager.async_load())
+
+    result = asyncio.run(manager.async_sync_vehicle("vehicle-1", days=1, now=NOW))
+
+    assert result["legs"] == 2
+    assert result["journeys"] == 2
+    assert result["stops"] == 1
+    journeys = sorted(
+        manager.list_journeys("vehicle-1")["journeys"],
+        key=lambda journey: journey["start"],
+    )
+    left, right = journeys
+    assert left["start"] == _at(0).isoformat()
+    assert left["end"] == _at(5).isoformat()
+    assert left["distance_m"] == 1000.0
+    assert left["electric_energy_kwh"] == 1.8
+    assert right["start"] == _at(15).isoformat()
+    assert right["end"] == _at(20).isoformat()
+    assert right["distance_m"] == 1000.0
+    assert right["electric_energy_kwh"] == 1.8
+    assert left["next_journey_id"] == right["id"]
+    assert right["previous_journey_id"] == left["id"]
+
+    stop = right["previous_stop"]
+    assert stop["kind"] == STOP_KIND_CHARGING
+    assert stop["duration_s"] == 10 * 60
+    assert stop["electric_gain_pct"] == 12.0
+    assert stop["electric_gain_kwh"] == 10.8
+    assert stop["charging_power_kw"] == 64.8
+    assert left["legs"][0]["stops"] == []
+    assert right["legs"][0]["stops"] == []
+
+
+def test_manual_split_leg_at_stop_and_persistence() -> None:
+    client = FakeClient(_charging_or_generic_data(charging=False))
+    manager, store = _manager(client=client)
+    asyncio.run(manager.async_load())
+    asyncio.run(manager.async_sync_vehicle("vehicle-1", days=1, now=NOW))
+
+    listing = manager.list_journeys("vehicle-1")
+    assert len(listing["journeys"]) == 1
+    journey = listing["journeys"][0]
+    assert len(journey["legs"]) == 1
+    leg = journey["legs"][0]
+    assert len(leg["stops"]) == 1
+    stop = leg["stops"][0]
+    assert stop["kind"] == STOP_KIND_STOP
+    detail = manager.get_journey(journey["id"])
+    assert "track" in detail["legs"][0]
+
+    created = asyncio.run(
+        manager.async_split_leg(journey["id"], leg["id"], stop_id=stop["id"])
+    )
+
+    assert len(created) == 2
+    journeys = sorted(
+        manager.list_journeys("vehicle-1")["journeys"],
+        key=lambda item: item["start"],
+    )
+    assert len(journeys) == 2
+    left, right = journeys
+    assert left["id"] == created[0]["id"]
+    assert right["id"] == created[1]["id"]
+    assert left["start"] == _at(0).isoformat()
+    assert left["end"] == _at(5).isoformat()
+    assert right["start"] == _at(15).isoformat()
+    assert right["end"] == _at(20).isoformat()
+    assert left["distance_m"] == 1000.0
+    assert right["distance_m"] == 1000.0
+    assert left["electric_energy_kwh"] == 3.6
+    assert right["electric_energy_kwh"] == 1.8
+    assert left["next_journey_id"] == right["id"]
+    assert right["previous_journey_id"] == left["id"]
+    assert right["previous_stop"]["id"] == stop["id"]
+    assert right["previous_stop"]["kind"] == STOP_KIND_STOP
+    assert left["legs"][0]["stops"] == []
+    assert right["legs"][0]["stops"] == []
+
+    # Sync applies the stored manual split override again.
+    result = asyncio.run(
+        manager.async_sync_vehicle("vehicle-1", days=1, now=NOW + timedelta(minutes=5))
+    )
+    assert result["journeys"] == 2
+    synced = sorted(
+        manager.list_journeys("vehicle-1")["journeys"],
+        key=lambda item: item["start"],
+    )
+    assert [item["start"] for item in synced] == [
+        _at(0).isoformat(),
+        _at(15).isoformat(),
+    ]
+    assert synced[1]["previous_stop"]["id"] == stop["id"]
+
+    restarted, _ = _manager(client=client, store=store)
+    asyncio.run(restarted.async_load())
+    reloaded = restarted.list_journeys("vehicle-1")
+    assert len(reloaded["journeys"]) == 2
+    assert reloaded["journeys"][0]["previous_stop"]["id"] == stop["id"]
+
+
+def test_manual_split_leg_at_timestamp() -> None:
+    data = {
+        ROLE_TRACKER: [
+            _tracker_point(_at(0), 50.0),
+            _tracker_point(_at(3), 50.01),
+            _tracker_point(_at(6), 50.02),
+            _tracker_point(_at(9), 50.03),
+            _tracker_point(_at(12), 50.04),
+            _tracker_point(_at(15), 50.05),
+        ],
+        ROLE_ODOMETER: [
+            _value_point(_at(0), 100.0),
+            _value_point(_at(3), 101.0),
+            _value_point(_at(6), 102.0),
+            _value_point(_at(9), 103.0),
+            _value_point(_at(12), 104.0),
+            _value_point(_at(15), 105.0),
+        ],
+        ROLE_BATTERY_LEVEL: [
+            _value_point(_at(0), 90.0),
+            _value_point(_at(3), 88.0),
+            _value_point(_at(6), 86.0),
+            _value_point(_at(9), 84.0),
+            _value_point(_at(12), 82.0),
+            _value_point(_at(15), 80.0),
+        ],
+    }
+    manager, _ = _manager(client=FakeClient(data))
+    asyncio.run(manager.async_load())
+    asyncio.run(manager.async_sync_vehicle("vehicle-1", days=1, now=NOW))
+    journey = manager.list_journeys("vehicle-1")["journeys"][0]
+    leg = manager.get_journey(journey["id"])["legs"][0]
+
+    created = asyncio.run(
+        manager.async_split_leg(journey["id"], leg["id"], split_at=_at(7).isoformat())
+    )
+
+    assert len(created) == 2
+    journeys = sorted(
+        manager.list_journeys("vehicle-1")["journeys"],
+        key=lambda item: item["start"],
+    )
+    assert len(journeys) == 2
+    left, right = journeys
+    assert left["end"] == _at(6).isoformat()
+    assert right["start"] == _at(9).isoformat()
+    assert left["distance_m"] == 2000.0
+    assert right["distance_m"] == 3000.0
+    assert left["electric_energy_kwh"] == 3.6
+    assert right["electric_energy_kwh"] == 3.6
+    assert right["previous_stop"] is None
+    assert (
+        manager._data["vehicles"]["vehicle-1"]["manual_splits"][0][  # noqa: SLF001
+            "resume_at"
+        ]
+        is None
+    )
+
+    asyncio.run(
+        manager.async_sync_vehicle("vehicle-1", days=1, now=NOW + timedelta(minutes=5))
+    )
+    synced = sorted(
+        manager.list_journeys("vehicle-1")["journeys"],
+        key=lambda item: item["start"],
+    )
+    assert [item["start"] for item in synced] == [
+        _at(0).isoformat(),
+        _at(9).isoformat(),
+    ]

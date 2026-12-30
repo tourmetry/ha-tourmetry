@@ -11,6 +11,10 @@ from typing import Any
 
 from .const import (
     BOUNDARY_TOLERANCE_S,
+    CHARGING_MIN_KWH,
+    CHARGING_MIN_PERCENT,
+    CHARGING_PCT_ONLY_MIN_PERCENT,
+    MAX_STOP_EVENT_DURATION_S,
     MIN_TRIP_DISTANCE_M,
     MIN_TRIP_DURATION_S,
     MOVING_MIN_DISTANCE_M,
@@ -21,9 +25,19 @@ from .const import (
     QUALITY_ODOMETER_INVALID,
     QUALITY_ODOMETER_MISSING,
     QUALITY_UNIT_UNSUPPORTED,
+    REFUEL_MIN_LITERS,
+    REFUEL_MIN_PERCENT,
+    REFUEL_VOLUME_ONLY_MIN_LITERS,
     ROLE_BATTERY_LEVEL,
     ROLE_FUEL_LEVEL,
     ROLE_ODOMETER,
+    STOP_CLUSTER_GAP_S,
+    STOP_CLUSTER_RADIUS_M,
+    STOP_DETECTION_MIN_DURATION_S,
+    STOP_KIND_BOTH,
+    STOP_KIND_CHARGING,
+    STOP_KIND_REFUELING,
+    STOP_KIND_STOP,
     STOP_THRESHOLD_MINUTES,
     VEHICLE_TYPE_EV,
     VEHICLE_TYPE_ICE,
@@ -88,6 +102,16 @@ class DetectedLeg:
     start: datetime
     end: datetime
     points: tuple[TrackPoint, ...]
+
+
+@dataclass(frozen=True)
+class DetectedStop:
+    """A stationary stop episode derived from dwell phases of a vehicle."""
+
+    start: datetime
+    end: datetime
+    start_point: TrackPoint
+    end_point: TrackPoint
 
 
 def _is_number(value: Any) -> bool:
@@ -207,6 +231,137 @@ def detect_legs(
     return legs
 
 
+def detect_stop_episodes(
+    points: Iterable[TrackPoint],
+    *,
+    min_duration_s: float = STOP_DETECTION_MIN_DURATION_S,
+    max_duration_s: float = MAX_STOP_EVENT_DURATION_S,
+    cluster_radius_m: float = STOP_CLUSTER_RADIUS_M,
+    cluster_gap_s: float = STOP_CLUSTER_GAP_S,
+) -> list[DetectedStop]:
+    """Detect dwell phases and merge nearby dwells into stop episodes."""
+    compact = compact_track(points)
+    dwells: list[tuple[TrackPoint, TrackPoint]] = []
+
+    index = 0
+    while index < len(compact):
+        end_index = index
+        key = (
+            round(compact[index].latitude, 6),
+            round(compact[index].longitude, 6),
+        )
+        while (
+            end_index + 1 < len(compact)
+            and (
+                round(compact[end_index + 1].latitude, 6),
+                round(compact[end_index + 1].longitude, 6),
+            )
+            == key
+        ):
+            end_index += 1
+        if end_index > index:
+            duration = (
+                compact[end_index].timestamp - compact[index].timestamp
+            ).total_seconds()
+            if min_duration_s <= duration <= max_duration_s:
+                dwells.append((compact[index], compact[end_index]))
+        index = end_index + 1
+
+    clusters: list[tuple[TrackPoint, TrackPoint]] = []
+    for first, last in dwells:
+        if clusters:
+            cluster_start, cluster_last = clusters[-1]
+            gap_s = (first.timestamp - cluster_last.timestamp).total_seconds()
+            distance_m = haversine_m(
+                cluster_last.latitude,
+                cluster_last.longitude,
+                first.latitude,
+                first.longitude,
+            )
+            if gap_s <= cluster_gap_s and distance_m <= cluster_radius_m:
+                clusters[-1] = (cluster_start, last)
+                continue
+        clusters.append((first, last))
+
+    stops: list[DetectedStop] = []
+    for start_point, end_point in clusters:
+        duration = (end_point.timestamp - start_point.timestamp).total_seconds()
+        if duration < min_duration_s or duration > max_duration_s:
+            continue
+        stops.append(
+            DetectedStop(
+                start=start_point.timestamp,
+                end=end_point.timestamp,
+                start_point=start_point,
+                end_point=end_point,
+            )
+        )
+    return stops
+
+
+def split_detected_leg(
+    leg: DetectedLeg,
+    split_at: datetime,
+    resume_at: datetime | None = None,
+) -> tuple[DetectedLeg, DetectedLeg] | None:
+    """Split a detected leg at a timestamp or around a stop interval."""
+    if not leg.start < split_at < leg.end:
+        return None
+
+    left_points = tuple(point for point in leg.points if point.timestamp <= split_at)
+    if resume_at is None:
+        right_points = tuple(
+            point for point in leg.points if point.timestamp > split_at
+        )
+    else:
+        if resume_at >= leg.end:
+            return None
+        right_points = tuple(
+            point for point in leg.points if point.timestamp >= resume_at
+        )
+
+    if len(left_points) < 2 or len(right_points) < 2:
+        return None
+    if left_points[-1].timestamp >= right_points[0].timestamp:
+        return None
+
+    return (
+        DetectedLeg(
+            start=left_points[0].timestamp,
+            end=left_points[-1].timestamp,
+            points=left_points,
+        ),
+        DetectedLeg(
+            start=right_points[0].timestamp,
+            end=right_points[-1].timestamp,
+            points=right_points,
+        ),
+    )
+
+
+def apply_leg_splits(
+    legs: Iterable[DetectedLeg],
+    splits: Iterable[tuple[datetime, datetime | None]],
+) -> list[DetectedLeg]:
+    """Apply split markers to detected legs and return chronological legs."""
+    ordered_splits = sorted(splits, key=lambda item: item[0])
+    result: list[DetectedLeg] = []
+    for leg in legs:
+        pending = [leg]
+        for split_at, resume_at in ordered_splits:
+            next_pending: list[DetectedLeg] = []
+            for candidate in pending:
+                parts = split_detected_leg(candidate, split_at, resume_at)
+                if parts is None:
+                    next_pending.append(candidate)
+                else:
+                    next_pending.extend(parts)
+            pending = next_pending
+        result.extend(pending)
+    result.sort(key=lambda leg: leg.start)
+    return result
+
+
 def normalize_unit(unit: str | None) -> str:
     """Normalize a unit hint for comparison."""
     return (unit or "").strip().lower().replace(" ", "")
@@ -247,12 +402,14 @@ def _boundary_value(
     tolerance_s: float,
     *,
     start: bool,
+    lookback_s: float = 5.0,
+    lookahead_s: float = 5.0,
 ) -> float | None:
     """Return the sensor value at a leg boundary using directional sampling.
 
-    Start values ignore readings written in the first seconds after departure
-    (the vehicle state update often records the already-driven first unit), so
-    we prefer the last sample at least 5 seconds before the trip starts. End
+    Start values prefer the last sample at or before the boundary; an optional
+    lookback skips readings written alongside departure (used for odometers,
+    where the state update may already include the first driven unit). End
     values allow a small look-ahead for updates written alongside arrival.
     """
     if not series:
@@ -270,7 +427,7 @@ def _boundary_value(
         earlier = [
             sample
             for sample in candidates
-            if sample.timestamp <= target - timedelta(seconds=5)
+            if sample.timestamp <= target - timedelta(seconds=lookback_s)
         ]
         if earlier:
             return max(earlier, key=lambda sample: sample.timestamp).value
@@ -282,7 +439,7 @@ def _boundary_value(
             key=lambda sample: abs((sample.timestamp - target).total_seconds()),
         ).value
 
-    cutoff = target + timedelta(seconds=5)
+    cutoff = target + timedelta(seconds=lookahead_s)
     eligible = [sample for sample in candidates if sample.timestamp <= cutoff]
     if eligible:
         return max(eligible, key=lambda sample: sample.timestamp).value
@@ -307,7 +464,9 @@ def _carrier_metrics(
     if binding is None:
         return None, None, False, []
 
-    start_value = _boundary_value(series, start, tolerance_s, start=True)
+    start_value = _boundary_value(
+        series, start, tolerance_s, start=True, lookback_s=0.0
+    )
     end_value = _boundary_value(series, end, tolerance_s, start=False)
     if start_value is None or end_value is None:
         return None, None, False, [QUALITY_LEVEL_MISSING]
@@ -481,4 +640,162 @@ def build_leg(
             ]
             for point in leg.points
         ],
+    }
+
+
+def _carrier_gain(
+    *,
+    binding: EntityBinding | None,
+    series: Sequence[TimedValue],
+    capacity: float | None,
+    kind: str,
+    start: datetime,
+    end: datetime,
+    tolerance_s: float,
+) -> tuple[bool, float | None, float | None]:
+    """Return (detected, percent_gain, amount_gain) for a stop interval."""
+    if binding is None:
+        return False, None, None
+
+    start_value = _boundary_value(
+        series,
+        start,
+        tolerance_s,
+        start=True,
+        lookback_s=0.0,
+    )
+    end_value = _boundary_value(
+        series,
+        end,
+        tolerance_s,
+        start=False,
+        lookahead_s=30.0,
+    )
+    if start_value is None or end_value is None:
+        return False, None, None
+
+    delta = end_value - start_value
+    if delta <= 0:
+        return False, None, None
+
+    unit = normalize_unit(binding.unit)
+    if unit in _PERCENT_UNITS or (
+        not unit and capacity is not None and max(start_value, end_value) <= 100
+    ):
+        percent = delta
+        amount = (
+            delta / 100.0 * capacity if capacity is not None and capacity > 0 else None
+        )
+        if kind == "electric":
+            if amount is not None:
+                detected = (
+                    percent >= CHARGING_MIN_PERCENT and amount >= CHARGING_MIN_KWH
+                )
+            else:
+                detected = percent >= CHARGING_PCT_ONLY_MIN_PERCENT
+        else:
+            if amount is not None:
+                detected = percent >= REFUEL_MIN_PERCENT and amount >= REFUEL_MIN_LITERS
+            else:
+                detected = percent >= REFUEL_MIN_PERCENT
+        return (
+            detected,
+            round(percent, 1),
+            round(amount, 2) if amount is not None else None,
+        )
+
+    if kind == "electric" and unit in _ENERGY_UNITS_TO_KWH:
+        amount = delta * _ENERGY_UNITS_TO_KWH[unit]
+        return amount >= CHARGING_MIN_KWH, None, round(amount, 3)
+    if kind == "fuel" and unit in _VOLUME_UNITS_TO_L:
+        amount = delta * _VOLUME_UNITS_TO_L[unit]
+        return amount >= REFUEL_VOLUME_ONLY_MIN_LITERS, None, round(amount, 2)
+
+    if not unit:
+        if kind == "electric":
+            return delta >= CHARGING_MIN_KWH, None, round(delta, 3)
+        return delta >= REFUEL_VOLUME_ONLY_MIN_LITERS, None, round(delta, 2)
+
+    return False, None, None
+
+
+def build_stop(
+    vehicle: VehicleConfig,
+    stop_id: str,
+    stop: DetectedStop,
+    *,
+    battery_series: Sequence[TimedValue],
+    fuel_series: Sequence[TimedValue],
+    tolerance_s: float = BOUNDARY_TOLERANCE_S,
+) -> dict[str, Any]:
+    """Build the persisted representation and charging/refuelling flags of a stop."""
+    electric_detected = False
+    electric_percent: float | None = None
+    electric_kwh: float | None = None
+    if vehicle.vehicle_type in (VEHICLE_TYPE_EV, VEHICLE_TYPE_PHEV):
+        (
+            electric_detected,
+            electric_percent,
+            electric_kwh,
+        ) = _carrier_gain(
+            binding=vehicle.bindings.get(ROLE_BATTERY_LEVEL),
+            series=battery_series,
+            capacity=vehicle.usable_battery_kwh,
+            kind="electric",
+            start=stop.start,
+            end=stop.end,
+            tolerance_s=tolerance_s,
+        )
+
+    fuel_detected = False
+    fuel_percent: float | None = None
+    fuel_liters: float | None = None
+    if vehicle.vehicle_type in (VEHICLE_TYPE_ICE, VEHICLE_TYPE_PHEV):
+        (
+            fuel_detected,
+            fuel_percent,
+            fuel_liters,
+        ) = _carrier_gain(
+            binding=vehicle.bindings.get(ROLE_FUEL_LEVEL),
+            series=fuel_series,
+            capacity=vehicle.tank_capacity_l,
+            kind="fuel",
+            start=stop.start,
+            end=stop.end,
+            tolerance_s=tolerance_s,
+        )
+
+    if electric_detected and fuel_detected:
+        kind = STOP_KIND_BOTH
+    elif electric_detected:
+        kind = STOP_KIND_CHARGING
+    elif fuel_detected:
+        kind = STOP_KIND_REFUELING
+    else:
+        kind = STOP_KIND_STOP
+
+    duration_s = (stop.end - stop.start).total_seconds()
+    charging_power_kw = None
+    if electric_detected and electric_kwh is not None and duration_s > 0:
+        charging_power_kw = round(electric_kwh / (duration_s / 3600.0), 1)
+
+    return {
+        "id": stop_id,
+        "vehicle_id": vehicle.vehicle_id,
+        "start": stop.start.astimezone(UTC).isoformat(),
+        "end": stop.end.astimezone(UTC).isoformat(),
+        "duration_s": round(duration_s, 1),
+        "latitude": stop.start_point.latitude,
+        "longitude": stop.start_point.longitude,
+        "start_point": [
+            stop.start_point.latitude,
+            stop.start_point.longitude,
+        ],
+        "end_point": [stop.end_point.latitude, stop.end_point.longitude],
+        "kind": kind,
+        "electric_gain_pct": electric_percent if electric_detected else None,
+        "electric_gain_kwh": electric_kwh if electric_detected else None,
+        "fuel_gain_pct": fuel_percent if fuel_detected else None,
+        "fuel_gain_l": fuel_liters if fuel_detected else None,
+        "charging_power_kw": charging_power_kw,
     }

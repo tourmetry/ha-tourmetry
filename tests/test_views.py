@@ -30,6 +30,7 @@ from custom_components.tourmetry.views import (
     TourmetryJourneyMergeView,
     TourmetryJourneySplitView,
     TourmetryJourneysView,
+    TourmetryLegSplitView,
     TourmetrySyncView,
     TourmetryVehiclePreviewView,
     TourmetryVehiclesView,
@@ -296,10 +297,17 @@ class FakeManager:
         self.sync_result: Any = {"vehicle_id": "vehicle-1", "legs": 1}
         self.merge_result: Any = {"id": "journey-1", "merged": True}
         self.split_result: Any = [{"id": "journey-2"}]
+        self.leg_split_result: Any = [{"id": "journey-2"}, {"id": "journey-3"}]
         self.error: Exception | None = None
 
-    def list_journeys(self, vehicle_id: str | None = None) -> Any:
-        self.calls.append(("list", vehicle_id))
+    def list_journeys(
+        self,
+        vehicle_id: str | None = None,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> Any:
+        self.calls.append(("list", vehicle_id, limit, offset))
         if self.error:
             raise self.error
         return self.journeys_result
@@ -327,6 +335,19 @@ class FakeManager:
         if self.error:
             raise self.error
         return self.split_result
+
+    async def async_split_leg(
+        self,
+        journey_id: str,
+        leg_id: str,
+        *,
+        stop_id: str | None = None,
+        split_at: str | None = None,
+    ) -> Any:
+        self.calls.append(("split_leg", journey_id, leg_id, stop_id, split_at))
+        if self.error:
+            raise self.error
+        return self.leg_split_result
 
 
 def _journey_hass(manager: FakeManager | None = None) -> Any:
@@ -373,7 +394,30 @@ def test_journeys_view_returns_journeys_and_vehicle_info() -> None:
         "name": "ZIG-LO 10 E",
         "vehicle_type": "ev",
     }
-    assert manager.calls == [("list", "vehicle-1")]
+    assert manager.calls == [("list", "vehicle-1", 20, 0)]
+
+    paged = asyncio.run(
+        view.get(  # type: ignore[arg-type]
+            FakeRequest(hass, query={"limit": "5", "offset": "10"}),
+            "vehicle-1",
+        )
+    )
+    assert paged["journeys"] == [{"id": "journey-1"}]
+    assert manager.calls[-1] == ("list", "vehicle-1", 5, 10)
+
+    for query in (
+        {"limit": "0"},
+        {"limit": "201"},
+        {"limit": "abc"},
+        {"offset": "-1"},
+        {"offset": "abc"},
+    ):
+        invalid = asyncio.run(
+            view.get(  # type: ignore[arg-type]
+                FakeRequest(hass, query=query), "vehicle-1"
+            )
+        )
+        assert invalid == {"error": "invalid_pagination"}
 
     unknown = asyncio.run(view.get(request, "unknown"))  # type: ignore[arg-type]
     assert unknown == {"error": "vehicle_not_found"}
@@ -498,4 +542,78 @@ def test_split_view_handles_result_and_errors() -> None:
 
     manager.error = JourneyNotFoundError("journey-1")
     missing = asyncio.run(view.post(FakeRequest(hass), "journey-1"))  # type: ignore[arg-type]
+    assert missing == {"error": "journey_not_found"}
+
+
+def test_split_leg_view_validates_payload_and_handles_errors() -> None:
+    manager = FakeManager()
+    hass = _journey_hass(manager)
+    view = TourmetryLegSplitView()
+
+    result = asyncio.run(
+        view.post(  # type: ignore[arg-type]
+            FakeRequest(hass, payload={"leg_id": "leg-1", "stop_id": "stop-1"}),
+            "journey-1",
+        )
+    )
+    assert result == {"journeys": [{"id": "journey-2"}, {"id": "journey-3"}]}
+    assert manager.calls == [("split_leg", "journey-1", "leg-1", "stop-1", None)]
+
+    point_result = asyncio.run(
+        view.post(  # type: ignore[arg-type]
+            FakeRequest(
+                hass,
+                payload={"leg_id": "leg-1", "split_at": "2026-12-12T10:00:00Z"},
+            ),
+            "journey-1",
+        )
+    )
+    assert point_result["journeys"] == [{"id": "journey-2"}, {"id": "journey-3"}]
+    assert manager.calls[-1] == (
+        "split_leg",
+        "journey-1",
+        "leg-1",
+        None,
+        "2026-12-12T10:00:00Z",
+    )
+
+    for payload, error in (
+        (None, "invalid_body"),
+        ({}, "invalid_leg_id"),
+        ({"leg_id": "leg-1"}, "missing_split_point"),
+        ({"leg_id": "leg-1", "stop_id": 2}, "invalid_stop_id"),
+        ({"leg_id": "leg-1", "split_at": 123}, "invalid_split_at"),
+    ):
+        invalid = asyncio.run(
+            view.post(  # type: ignore[arg-type]
+                FakeRequest(hass, payload=payload), "journey-1"
+            )
+        )
+        assert invalid == {"error": error}
+
+    manager.error = JourneyOperationError("Stop is not inside the selected leg")
+    operation_error = asyncio.run(
+        view.post(  # type: ignore[arg-type]
+            FakeRequest(hass, payload={"leg_id": "leg-1", "stop_id": "stop-1"}),
+            "journey-1",
+        )
+    )
+    assert operation_error == {"error": "Stop is not inside the selected leg"}
+
+    manager.error = InfluxConnectionError("offline")
+    influx_error = asyncio.run(
+        view.post(  # type: ignore[arg-type]
+            FakeRequest(hass, payload={"leg_id": "leg-1", "stop_id": "stop-1"}),
+            "journey-1",
+        )
+    )
+    assert influx_error == {"error": "offline"}
+
+    manager.error = JourneyNotFoundError("journey-1")
+    missing = asyncio.run(
+        view.post(  # type: ignore[arg-type]
+            FakeRequest(hass, payload={"leg_id": "leg-1", "stop_id": "stop-1"}),
+            "journey-1",
+        )
+    )
     assert missing == {"error": "journey_not_found"}

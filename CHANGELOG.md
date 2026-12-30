@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-30
+
+### Added
+
+- Stop events detected from stationary dwells with nearby-stop clustering (500 m radius, 5 min gap); internal and inter-trip stops are persisted and shown in the panel
+- Charging and refuelling stop detection from battery/fuel level rises, including added kWh/litres, percentage gain and approximate charging power; detected level stops split trips even below the 15-minute stop threshold
+- Manual leg splitting in the trip timeline at a detected stop or arbitrary stored track point; split legs become independent trips, are persisted as overrides and are re-applied on later syncs
+- Server-side pagination for `/api/tourmetry/vehicles/{id}/journeys` with `limit`, `offset`, `total`, `has_more` and neighbor journey IDs; panel loads 20 trips at a time with **Load more trips**
+- Detected charging/refuelling stops shown as event rows between trips; merged journey timelines show stop kinds, gains, duration and power
+- New endpoint `POST /api/tourmetry/journeys/{journey_id}/split-leg`
+
+### Changed
+
+- Journey detail responses now include previous/next journey IDs, a previous stop before the journey, internal leg stops and leg track points for the split point selector
+- Level boundary sampling uses directional start sampling without the odometer lookback, while stop end sampling allows a 30-second lookahead for readings written alongside arrival
+- Panel updated to M2.1 with stop badges, split controls, pagination and load-more state
+- README documents stop clustering, charging/refuelling thresholds, manual leg splitting and pagination
+
 ## [0.2.0] - 2026-12-30
 
 ### Added

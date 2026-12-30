@@ -498,3 +498,96 @@ async def test_trip_sync_merge_split_and_persistence(
     persisted_merged = reloaded.runtime_data.manager.get_journey(merged["id"])
     assert persisted_merged["merged"] is True
     assert len(persisted_merged["legs"]) == 2
+
+
+async def test_split_leg_api_at_internal_stop(
+    hass: HomeAssistant, hass_client: Any
+) -> None:
+    entry = await _create_entry(hass)
+    subentry, _ = await _add_vehicle(hass, entry, _ev_preview_mock_with_battery())
+    base = (datetime.now(UTC) - timedelta(days=1)).replace(
+        hour=8, minute=0, second=0, microsecond=0
+    )
+
+    def at(minutes: float) -> datetime:
+        return base + timedelta(minutes=minutes)
+
+    scripted = {
+        ROLE_TRACKER: [
+            PreviewPoint(
+                timestamp=at(0),
+                values={"latitude": 50.0, "longitude": 9.0},
+            ),
+            PreviewPoint(
+                timestamp=at(5),
+                values={"latitude": 50.01, "longitude": 9.0},
+            ),
+            PreviewPoint(
+                timestamp=at(15),
+                values={"latitude": 50.01, "longitude": 9.0},
+            ),
+            PreviewPoint(
+                timestamp=at(20),
+                values={"latitude": 50.02, "longitude": 9.0},
+            ),
+        ],
+        ROLE_ODOMETER: [
+            PreviewPoint(timestamp=at(0), values={"value": 100.0}),
+            PreviewPoint(timestamp=at(5), values={"value": 101.0}),
+            PreviewPoint(timestamp=at(15), values={"value": 101.0}),
+            PreviewPoint(timestamp=at(20), values={"value": 102.0}),
+        ],
+        ROLE_BATTERY_LEVEL: [
+            PreviewPoint(timestamp=at(0), values={"value": 84.0}),
+            PreviewPoint(timestamp=at(4), values={"value": 80.0}),
+            PreviewPoint(timestamp=at(10), values={"value": 78.0}),
+            PreviewPoint(timestamp=at(18.5), values={"value": 76.0}),
+        ],
+    }
+
+    async def fetch_for(
+        binding: EntityBinding, start: datetime, end: datetime
+    ) -> list[PreviewPoint]:
+        del start, end
+        return list(scripted.get(binding.role, []))
+
+    client = await hass_client()
+    vehicle_id = subentry.subentry_id
+    with patch(
+        "custom_components.tourmetry.influx.InfluxDB1Client.async_fetch_binding",
+        new=AsyncMock(side_effect=fetch_for),
+    ):
+        sync_response = await client.post(f"/api/tourmetry/vehicles/{vehicle_id}/sync")
+        assert sync_response.status == 200
+        assert (await sync_response.json())["journeys"] == 1
+
+        listing_response = await client.get(
+            f"/api/tourmetry/vehicles/{vehicle_id}/journeys"
+        )
+        listing = await listing_response.json()
+        assert listing["total"] == 1
+        assert listing["has_more"] is False
+        journey_id = listing["journeys"][0]["id"]
+
+        detail_response = await client.get(f"/api/tourmetry/journeys/{journey_id}")
+        detail = await detail_response.json()
+        leg = detail["legs"][0]
+        assert len(leg["stops"]) == 1
+        stop = leg["stops"][0]
+
+        split_response = await client.post(
+            f"/api/tourmetry/journeys/{journey_id}/split-leg",
+            json={"leg_id": leg["id"], "stop_id": stop["id"]},
+        )
+        assert split_response.status == 200
+        split_payload = await split_response.json()
+        assert len(split_payload["journeys"]) == 2
+
+        listing_response = await client.get(
+            f"/api/tourmetry/vehicles/{vehicle_id}/journeys"
+        )
+        listing = await listing_response.json()
+        assert listing["total"] == 2
+        assert len(listing["journeys"]) == 2
+        newest = listing["journeys"][0]
+        assert newest["previous_stop"]["id"] == stop["id"]

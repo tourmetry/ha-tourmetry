@@ -10,23 +10,35 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import (
+    BOUNDARY_TOLERANCE_S,
+    DEFAULT_JOURNEY_PAGE_SIZE,
     DEFAULT_SYNC_DAYS,
     DOMAIN,
+    MAX_JOURNEY_PAGE_SIZE,
     MAX_SYNC_DAYS,
     ROLE_BATTERY_LEVEL,
     ROLE_FUEL_LEVEL,
     ROLE_ODOMETER,
     ROLE_TRACKER,
+    STOP_KIND_STOP,
+    STOP_NOTABLE_MIN_DURATION_S,
+    STOP_THRESHOLD_MINUTES,
     STORAGE_VERSION,
     SUBENTRY_TYPE_VEHICLE,
 )
-from .influx import InfluxDB1Client, InfluxError
+from .influx import InfluxDB1Client
 from .models import PreviewPoint, VehicleConfig
 from .trip_engine import (
+    DetectedLeg,
     TimedValue,
     TrackPoint,
+    apply_leg_splits,
     build_leg,
+    build_stop,
+    compact_track,
     detect_legs,
+    detect_stop_episodes,
+    split_detected_leg,
 )
 
 
@@ -81,6 +93,27 @@ def _to_timed_values(points: list[PreviewPoint]) -> list[TimedValue]:
             result.append(TimedValue(timestamp=point.timestamp, value=float(value)))
     result.sort(key=lambda sample: sample.timestamp)
     return result
+
+
+def _generic_stop(start: datetime, end: datetime) -> dict[str, Any]:
+    return {
+        "id": None,
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "duration_s": round((end - start).total_seconds(), 1),
+        "kind": STOP_KIND_STOP,
+        "electric_gain_pct": None,
+        "electric_gain_kwh": None,
+        "fuel_gain_pct": None,
+        "fuel_gain_l": None,
+        "charging_power_kw": None,
+    }
+
+
+def _is_notable_stop(stop: dict[str, Any]) -> bool:
+    return stop.get("kind") != STOP_KIND_STOP or (
+        float(stop.get("duration_s") or 0) >= STOP_NOTABLE_MIN_DURATION_S
+    )
 
 
 class TourmetryManager:
@@ -141,8 +174,22 @@ class TourmetryManager:
         return leg_id.replace("-leg-", "-journey-", 1)
 
     @staticmethod
+    def _leg_id_for_start(vehicle_id: str, start: datetime) -> str:
+        return f"{vehicle_id}-leg-{int(start.timestamp() * 1000)}"
+
+    @staticmethod
+    def _stop_id_for_start(vehicle_id: str, start: datetime) -> str:
+        return f"{vehicle_id}-stop-{int(start.timestamp() * 1000)}"
+
+    @staticmethod
     def _empty_vehicle_state() -> dict[str, Any]:
-        return {"last_sync": None, "legs": {}, "journeys": []}
+        return {
+            "last_sync": None,
+            "legs": {},
+            "journeys": [],
+            "stops": {},
+            "manual_splits": [],
+        }
 
     def _vehicle_state(self, vehicle_id: str) -> dict[str, Any] | None:
         state = self._data["vehicles"].get(vehicle_id)
@@ -152,6 +199,10 @@ class TourmetryManager:
             state["legs"] = {}
         if not isinstance(state.get("journeys"), list):
             state["journeys"] = []
+        if not isinstance(state.get("stops"), dict):
+            state["stops"] = {}
+        if not isinstance(state.get("manual_splits"), list):
+            state["manual_splits"] = []
         return state
 
     async def _async_fetch_role(
@@ -167,8 +218,12 @@ class TourmetryManager:
         return await self.client.async_fetch_binding(binding, start, end)
 
     async def _async_build_legs(
-        self, vehicle: VehicleConfig, start: datetime, end: datetime
-    ) -> list[dict[str, Any]]:
+        self,
+        vehicle: VehicleConfig,
+        start: datetime,
+        end: datetime,
+        manual_splits: list[Any],
+    ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
         tracker_binding = vehicle.bindings.get(ROLE_TRACKER)
         if tracker_binding is None:
             raise JourneyOperationError(
@@ -195,11 +250,45 @@ class TourmetryManager:
         battery_series = _to_timed_values(by_role.get(ROLE_BATTERY_LEVEL, []))
         fuel_series = _to_timed_values(by_role.get(ROLE_FUEL_LEVEL, []))
 
-        legs: list[dict[str, Any]] = []
-        for detected in detect_legs(track_points):
-            leg_id = (
-                f"{vehicle.vehicle_id}-leg-{int(detected.start.timestamp() * 1000)}"
+        compact = compact_track(track_points)
+        stops: dict[str, dict[str, Any]] = {}
+        auto_splits: list[tuple[datetime, datetime | None]] = []
+        for detected_stop in detect_stop_episodes(compact):
+            stop_id = self._stop_id_for_start(vehicle.vehicle_id, detected_stop.start)
+            stop = build_stop(
+                vehicle,
+                stop_id,
+                detected_stop,
+                battery_series=battery_series,
+                fuel_series=fuel_series,
             )
+            stops[stop_id] = stop
+            duration = detected_stop.end - detected_stop.start
+            if stop["kind"] != STOP_KIND_STOP or duration >= timedelta(
+                minutes=STOP_THRESHOLD_MINUTES
+            ):
+                auto_splits.append((detected_stop.start, detected_stop.end))
+
+        detected_legs = apply_leg_splits(detect_legs(compact), auto_splits)
+
+        manual_pairs: list[tuple[datetime, datetime | None]] = []
+        for override in manual_splits:
+            if not isinstance(override, dict) or not override.get("split_at"):
+                continue
+            try:
+                split_at = _parse_timestamp(override["split_at"])
+                resume_raw = override.get("resume_at")
+                resume_at = (
+                    _parse_timestamp(resume_raw) if resume_raw is not None else None
+                )
+            except (TypeError, ValueError):
+                continue
+            manual_pairs.append((split_at, resume_at))
+        detected_legs = apply_leg_splits(detected_legs, manual_pairs)
+
+        legs: list[dict[str, Any]] = []
+        for detected in detected_legs:
+            leg_id = self._leg_id_for_start(vehicle.vehicle_id, detected.start)
             legs.append(
                 build_leg(
                     vehicle,
@@ -210,7 +299,7 @@ class TourmetryManager:
                     fuel_series=fuel_series,
                 )
             )
-        return legs
+        return legs, stops
 
     def _reconcile_journeys(
         self, old_journeys: list[Any], legs: dict[str, dict[str, Any]]
@@ -272,20 +361,20 @@ class TourmetryManager:
             end = (now or datetime.now(UTC)).astimezone(UTC)
             start = end - timedelta(days=days)
 
-            try:
-                built_legs = await self._async_build_legs(vehicle, start, end)
-            except InfluxError:
-                raise
-            except JourneyOperationError:
-                raise
-
             previous = self._vehicle_state(vehicle_id) or self._empty_vehicle_state()
+            manual_splits = list(previous.get("manual_splits", []))
+            built_legs, stops = await self._async_build_legs(
+                vehicle, start, end, manual_splits
+            )
+
             legs = {leg["id"]: leg for leg in built_legs}
             journeys = self._reconcile_journeys(previous.get("journeys", []), legs)
             self._data["vehicles"][vehicle_id] = {
                 "last_sync": end.isoformat(),
                 "legs": legs,
                 "journeys": journeys,
+                "stops": stops,
+                "manual_splits": manual_splits,
             }
             await self.async_save()
 
@@ -293,19 +382,88 @@ class TourmetryManager:
                 "vehicle_id": vehicle_id,
                 "legs": len(legs),
                 "journeys": len(journeys),
+                "stops": len(stops),
                 "last_sync": end.isoformat(),
             }
 
-    @staticmethod
-    def _strip_leg(leg: dict[str, Any]) -> dict[str, Any]:
-        return {key: value for key, value in leg.items() if key != "track"}
+    def _stops_inside_leg(
+        self,
+        stops_map: dict[str, Any],
+        leg_start: datetime,
+        leg_end: datetime,
+    ) -> list[dict[str, Any]]:
+        result: list[dict[str, Any]] = []
+        for stop in stops_map.values():
+            if not isinstance(stop, dict):
+                continue
+            try:
+                stop_start = _parse_timestamp(stop["start"])
+                stop_end = _parse_timestamp(stop["end"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if stop_start > leg_start and stop_end < leg_end:
+                result.append(stop)
+        result.sort(key=lambda stop: stop["start"])
+        return result
+
+    def _strip_leg(
+        self,
+        leg: dict[str, Any],
+        stops_map: dict[str, Any],
+        *,
+        include_track: bool,
+    ) -> dict[str, Any]:
+        result = {
+            key: value for key, value in leg.items() if include_track or key != "track"
+        }
+        leg_start = _parse_timestamp(leg["start"])
+        leg_end = _parse_timestamp(leg["end"])
+        result["stops"] = self._stops_inside_leg(stops_map, leg_start, leg_end)
+        return result
+
+    def _find_stop_in_gap(
+        self,
+        stops_map: dict[str, Any],
+        gap_start: datetime,
+        gap_end: datetime,
+    ) -> dict[str, Any] | None:
+        best: dict[str, Any] | None = None
+        best_duration = -1.0
+        for stop in stops_map.values():
+            if not isinstance(stop, dict):
+                continue
+            try:
+                stop_start = _parse_timestamp(stop["start"])
+                stop_end = _parse_timestamp(stop["end"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if stop_start >= gap_start - timedelta(
+                seconds=2
+            ) and stop_end <= gap_end + timedelta(seconds=2):
+                duration = (stop_end - stop_start).total_seconds()
+                if duration > best_duration:
+                    best = stop
+                    best_duration = duration
+        return best
+
+    def _gap_stop(
+        self,
+        stops_map: dict[str, Any],
+        gap_start: datetime,
+        gap_end: datetime,
+    ) -> dict[str, Any] | None:
+        stop = self._find_stop_in_gap(stops_map, gap_start, gap_end)
+        if stop is not None:
+            return stop
+        if (gap_end - gap_start).total_seconds() < STOP_NOTABLE_MIN_DURATION_S:
+            return None
+        return _generic_stop(gap_start, gap_end)
 
     @staticmethod
     def _carrier_totals(
         legs: list[dict[str, Any]],
         *,
         energy_key: str,
-        consumption_key: str,
         estimated_key: str,
         distance_m: float | None,
     ) -> tuple[float | None, float | None, bool]:
@@ -323,6 +481,9 @@ class TourmetryManager:
         vehicle: VehicleConfig,
         group: dict[str, Any],
         legs_map: dict[str, dict[str, Any]],
+        stops_map: dict[str, Any],
+        *,
+        include_track: bool = False,
     ) -> dict[str, Any]:
         legs = sorted(
             (
@@ -345,13 +506,9 @@ class TourmetryManager:
             stop_start = _parse_timestamp(previous["end"])
             stop_end = _parse_timestamp(current["start"])
             if stop_end > stop_start:
-                stops.append(
-                    {
-                        "start": stop_start.isoformat(),
-                        "end": stop_end.isoformat(),
-                        "duration_s": round((stop_end - stop_start).total_seconds(), 1),
-                    }
-                )
+                gap_stop = self._gap_stop(stops_map, stop_start, stop_end)
+                if gap_stop is not None:
+                    stops.append(gap_stop)
 
         if all(leg.get("distance_m") is not None for leg in legs):
             distance_m: float | None = round(
@@ -374,7 +531,6 @@ class TourmetryManager:
             self._carrier_totals(
                 legs,
                 energy_key="electric_energy_kwh",
-                consumption_key="electric_consumption_kwh_100km",
                 estimated_key="electric_estimated",
                 distance_m=distance_m,
             )
@@ -382,7 +538,6 @@ class TourmetryManager:
         fuel_consumed, fuel_consumption, fuel_estimated = self._carrier_totals(
             legs,
             energy_key="fuel_consumed_l",
-            consumption_key="fuel_consumption_l_100km",
             estimated_key="fuel_estimated",
             distance_m=distance_m,
         )
@@ -412,8 +567,57 @@ class TourmetryManager:
             "quality": quality,
             "merged": len(legs) > 1,
             "stops": stops,
-            "legs": [self._strip_leg(leg) for leg in legs],
+            "legs": [
+                self._strip_leg(leg, stops_map, include_track=include_track)
+                for leg in legs
+            ],
         }
+
+    def _all_vehicle_journeys(
+        self,
+        vehicle: VehicleConfig,
+        state: dict[str, Any],
+        *,
+        include_track: bool = False,
+    ) -> list[dict[str, Any]]:
+        legs = state.get("legs", {})
+        stops_map = state.get("stops", {})
+        journeys: list[dict[str, Any]] = []
+        for group in state.get("journeys", []):
+            if not isinstance(group, dict):
+                continue
+            try:
+                journeys.append(
+                    self._build_journey(
+                        vehicle,
+                        group,
+                        legs,
+                        stops_map,
+                        include_track=include_track,
+                    )
+                )
+            except JourneyNotFoundError:
+                continue
+
+        journeys.sort(key=lambda journey: journey["start"])
+        for index, journey in enumerate(journeys):
+            journey["previous_journey_id"] = (
+                journeys[index - 1]["id"] if index > 0 else None
+            )
+            journey["next_journey_id"] = (
+                journeys[index + 1]["id"] if index + 1 < len(journeys) else None
+            )
+            journey["previous_stop"] = None
+            if index > 0:
+                previous_end = _parse_timestamp(journeys[index - 1]["end"])
+                current_start = _parse_timestamp(journey["start"])
+                if current_start > previous_end:
+                    stop = self._find_stop_in_gap(
+                        stops_map, previous_end, current_start
+                    )
+                    if stop is not None and _is_notable_stop(stop):
+                        journey["previous_stop"] = stop
+        return journeys
 
     def list_vehicles_state(self) -> list[dict[str, Any]]:
         """Return per-vehicle sync metadata for configured vehicles."""
@@ -429,8 +633,21 @@ class TourmetryManager:
             )
         return result
 
-    def list_journeys(self, vehicle_id: str | None = None) -> dict[str, Any]:
-        """Return journeys (newest first) for one or all vehicles."""
+    def list_journeys(
+        self,
+        vehicle_id: str | None = None,
+        *,
+        limit: int = DEFAULT_JOURNEY_PAGE_SIZE,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """Return one page of journeys (newest first) for one or all vehicles."""
+        if not 1 <= limit <= MAX_JOURNEY_PAGE_SIZE:
+            raise JourneyOperationError(
+                f"Limit must be between 1 and {MAX_JOURNEY_PAGE_SIZE}"
+            )
+        if offset < 0:
+            raise JourneyOperationError("Offset must not be negative")
+
         vehicles = self._get_vehicles()
         if vehicle_id is not None and vehicle_id not in vehicles:
             raise VehicleNotFoundError(vehicle_id)
@@ -443,15 +660,18 @@ class TourmetryManager:
             state = self._vehicle_state(vehicle.vehicle_id)
             if state is None:
                 continue
-            legs = state.get("legs", {})
-            for group in state.get("journeys", []):
-                try:
-                    journeys.append(self._build_journey(vehicle, group, legs))
-                except JourneyNotFoundError:
-                    continue
+            journeys.extend(self._all_vehicle_journeys(vehicle, state))
 
         journeys.sort(key=lambda journey: journey["start"], reverse=True)
-        result: dict[str, Any] = {"journeys": journeys}
+        total = len(journeys)
+        page = journeys[offset : offset + limit]
+        result: dict[str, Any] = {
+            "journeys": page,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "has_more": offset + len(page) < total,
+        }
         if vehicle_id is not None:
             state = self._vehicle_state(vehicle_id) or {}
             result["vehicle_id"] = vehicle_id
@@ -459,14 +679,16 @@ class TourmetryManager:
         return result
 
     def get_journey(self, journey_id: str) -> dict[str, Any]:
-        """Return one journey by ID."""
+        """Return one journey by ID, including leg tracks for detail views."""
         for vehicle in self._get_vehicles().values():
             state = self._vehicle_state(vehicle.vehicle_id)
             if state is None:
                 continue
-            for group in state.get("journeys", []):
-                if group.get("id") == journey_id:
-                    return self._build_journey(vehicle, group, state.get("legs", {}))
+            for journey in self._all_vehicle_journeys(
+                vehicle, state, include_track=True
+            ):
+                if journey["id"] == journey_id:
+                    return journey
         raise JourneyNotFoundError(journey_id)
 
     def _locate_journey(
@@ -477,7 +699,7 @@ class TourmetryManager:
             if state is None:
                 continue
             for index, group in enumerate(state.get("journeys", [])):
-                if group.get("id") == journey_id:
+                if isinstance(group, dict) and group.get("id") == journey_id:
                     return vehicle, state, index
         raise JourneyNotFoundError(journey_id)
 
@@ -527,7 +749,9 @@ class TourmetryManager:
             state["journeys"] = new_groups
             await self.async_save()
 
-            return self._build_journey(vehicle, merged_group, legs_map)
+            return self._build_journey(
+                vehicle, merged_group, legs_map, state.get("stops", {})
+            )
 
     async def async_split_journey(self, journey_id: str) -> list[dict[str, Any]]:
         """Split a merged journey back into single-leg journeys."""
@@ -562,9 +786,193 @@ class TourmetryManager:
             state["journeys"] = new_groups
             await self.async_save()
 
+            target_ids = {self._journey_id_for_leg(leg_id) for leg_id in leg_ids}
             return [
-                self._build_journey(vehicle, group_item, legs_map)
+                self._build_journey(
+                    vehicle, group_item, legs_map, state.get("stops", {})
+                )
                 for group_item in new_groups
-                if group_item["id"]
-                in {self._journey_id_for_leg(leg_id) for leg_id in leg_ids}
+                if group_item["id"] in target_ids
+            ]
+
+    async def async_split_leg(
+        self,
+        journey_id: str,
+        leg_id: str,
+        *,
+        stop_id: str | None = None,
+        split_at: str | datetime | None = None,
+    ) -> list[dict[str, Any]]:
+        """Split one leg at a stop or timestamp into independent journeys."""
+        async with self._lock:
+            vehicle, state, index = self._locate_journey(journey_id)
+            group = state["journeys"][index]
+            if leg_id not in group.get("leg_ids", []):
+                raise JourneyOperationError("Leg does not belong to this journey")
+            leg = state["legs"].get(leg_id)
+            if not isinstance(leg, dict):
+                raise JourneyOperationError("Leg not found")
+
+            leg_start = _parse_timestamp(leg["start"])
+            leg_end = _parse_timestamp(leg["end"])
+            resume: datetime | None = None
+
+            if stop_id is not None:
+                stop = state.get("stops", {}).get(stop_id)
+                if not isinstance(stop, dict):
+                    raise JourneyOperationError("Stop not found")
+                split = _parse_timestamp(stop["start"])
+                resume = _parse_timestamp(stop["end"])
+                if not (leg_start < split < resume < leg_end):
+                    raise JourneyOperationError("Stop is not inside the selected leg")
+            elif split_at is not None:
+                if isinstance(split_at, datetime):
+                    split = split_at.astimezone(UTC)
+                else:
+                    try:
+                        split = _parse_timestamp(split_at)
+                    except ValueError as err:
+                        raise JourneyOperationError("Invalid split time") from err
+                if not (leg_start < split < leg_end):
+                    raise JourneyOperationError(
+                        "Split point is outside the selected leg"
+                    )
+            else:
+                raise JourneyOperationError("A stop or split time is required")
+
+            fetch_start = leg_start - timedelta(seconds=BOUNDARY_TOLERANCE_S + 5)
+            fetch_end = leg_end + timedelta(seconds=BOUNDARY_TOLERANCE_S + 5)
+            roles = [
+                role
+                for role in (
+                    ROLE_ODOMETER,
+                    ROLE_BATTERY_LEVEL,
+                    ROLE_FUEL_LEVEL,
+                )
+                if role in vehicle.bindings
+            ]
+            fetched = await asyncio.gather(
+                *(
+                    self._async_fetch_role(vehicle, role, fetch_start, fetch_end)
+                    for role in roles
+                )
+            )
+            by_role = dict(zip(roles, fetched, strict=True))
+            odometer_series = _to_timed_values(by_role.get(ROLE_ODOMETER, []))
+            battery_series = _to_timed_values(by_role.get(ROLE_BATTERY_LEVEL, []))
+            fuel_series = _to_timed_values(by_role.get(ROLE_FUEL_LEVEL, []))
+
+            try:
+                stored_points = tuple(
+                    TrackPoint(
+                        timestamp=_parse_timestamp(point[0]),
+                        latitude=float(point[1]),
+                        longitude=float(point[2]),
+                    )
+                    for point in leg.get("track", [])
+                )
+            except (IndexError, TypeError, ValueError) as err:
+                raise JourneyOperationError("Stored leg track is invalid") from err
+            if len(stored_points) < 4:
+                raise JourneyOperationError("Leg has too few points to split")
+
+            detected_leg = DetectedLeg(
+                start=leg_start, end=leg_end, points=stored_points
+            )
+            parts = split_detected_leg(detected_leg, split, resume)
+            if parts is None:
+                raise JourneyOperationError("Leg cannot be split at this point")
+            left_detected, right_detected = parts
+            left_id = self._leg_id_for_start(vehicle.vehicle_id, left_detected.start)
+            right_id = self._leg_id_for_start(vehicle.vehicle_id, right_detected.start)
+
+            left_leg = build_leg(
+                vehicle,
+                left_id,
+                left_detected,
+                odometer_series=odometer_series,
+                battery_series=battery_series,
+                fuel_series=fuel_series,
+            )
+            right_leg = build_leg(
+                vehicle,
+                right_id,
+                right_detected,
+                odometer_series=odometer_series,
+                battery_series=battery_series,
+                fuel_series=fuel_series,
+            )
+
+            new_legs = dict(state["legs"])
+            new_legs.pop(leg_id, None)
+            new_legs[left_id] = left_leg
+            new_legs[right_id] = right_leg
+
+            affected_leg_ids: list[str] = []
+            for current_leg_id in group.get("leg_ids", []):
+                if current_leg_id == leg_id:
+                    affected_leg_ids.extend([left_id, right_id])
+                elif current_leg_id in new_legs:
+                    affected_leg_ids.append(current_leg_id)
+            affected_leg_ids = sorted(
+                dict.fromkeys(affected_leg_ids),
+                key=lambda current_leg_id: new_legs[current_leg_id]["start"],
+            )
+            new_single_groups = [
+                {
+                    "id": self._journey_id_for_leg(current_leg_id),
+                    "leg_ids": [current_leg_id],
+                    "merged": False,
+                }
+                for current_leg_id in affected_leg_ids
+            ]
+
+            new_journeys: list[dict[str, Any]] = []
+            for current_group in state["journeys"]:
+                if current_group.get("id") == journey_id:
+                    new_journeys.extend(new_single_groups)
+                else:
+                    new_journeys.append(current_group)
+            new_journeys.sort(
+                key=lambda current_group: new_legs[current_group["leg_ids"][0]]["start"]
+            )
+
+            overrides: list[dict[str, Any]] = []
+            for existing in state.get("manual_splits", []):
+                if not isinstance(existing, dict) or not existing.get("split_at"):
+                    continue
+                try:
+                    _parse_timestamp(existing["split_at"])
+                    if existing.get("resume_at") is not None:
+                        _parse_timestamp(existing["resume_at"])
+                except ValueError:
+                    continue
+                overrides.append(existing)
+            new_override = {
+                "split_at": split.isoformat(),
+                "resume_at": resume.isoformat() if resume is not None else None,
+            }
+            duplicate = False
+            for existing in overrides:
+                existing_resume = existing.get("resume_at")
+                if (
+                    _parse_timestamp(existing["split_at"]) == split
+                    and (_parse_timestamp(existing_resume) if existing_resume else None)
+                    == resume
+                ):
+                    duplicate = True
+                    break
+            if not duplicate:
+                overrides.append(new_override)
+            overrides.sort(key=lambda item: _parse_timestamp(item["split_at"]))
+
+            state["legs"] = new_legs
+            state["journeys"] = new_journeys
+            state["manual_splits"] = overrides
+            await self.async_save()
+
+            stops_map = state.get("stops", {})
+            return [
+                self._build_journey(vehicle, group_item, new_legs, stops_map)
+                for group_item in new_single_groups
             ]

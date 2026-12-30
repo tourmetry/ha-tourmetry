@@ -17,6 +17,10 @@ from custom_components.tourmetry.const import (
     ROLE_FUEL_LEVEL,
     ROLE_ODOMETER,
     ROLE_TRACKER,
+    STOP_KIND_BOTH,
+    STOP_KIND_CHARGING,
+    STOP_KIND_REFUELING,
+    STOP_KIND_STOP,
     VEHICLE_TYPE_EV,
     VEHICLE_TYPE_ICE,
     VEHICLE_TYPE_PHEV,
@@ -24,13 +28,18 @@ from custom_components.tourmetry.const import (
 from custom_components.tourmetry.models import EntityBinding, VehicleConfig
 from custom_components.tourmetry.trip_engine import (
     DetectedLeg,
+    DetectedStop,
     TimedValue,
     TrackPoint,
+    apply_leg_splits,
     build_leg,
+    build_stop,
     compact_track,
     detect_legs,
+    detect_stop_episodes,
     haversine_m,
     nearest_series_value,
+    split_detected_leg,
 )
 
 BASE = datetime(2026, 12, 27, 8, 0, tzinfo=UTC)
@@ -190,6 +199,182 @@ def test_detect_legs_filters_short_or_tiny_episodes() -> None:
     assert MIN_TRIP_DISTANCE_M == 300
     assert detect_legs(too_short) == []
     assert detect_legs(too_small) == []
+
+
+def test_detect_stop_episodes_clusters_nearby_dwells() -> None:
+    points = [
+        TrackPoint(timestamp=_at(0), latitude=49.9117, longitude=10.90169),
+        TrackPoint(timestamp=_at(3.35), latitude=49.9117, longitude=10.90169),
+        TrackPoint(timestamp=_at(4.2), latitude=49.911, longitude=10.9025),
+        TrackPoint(timestamp=_at(6.5), latitude=49.90972, longitude=10.90388),
+        TrackPoint(timestamp=_at(11.2), latitude=49.90972, longitude=10.90388),
+        TrackPoint(timestamp=_at(40), latitude=50.0, longitude=10.0),
+        TrackPoint(timestamp=_at(42), latitude=50.0, longitude=10.0),
+    ]
+
+    stops = detect_stop_episodes(points)
+
+    assert len(stops) == 2
+    assert stops[0].start == _at(0)
+    assert stops[0].end == _at(11.2)
+    assert stops[1].start == _at(40)
+    assert stops[1].end == _at(42)
+
+
+def test_detect_stop_episodes_ignores_short_dwells() -> None:
+    points = [
+        TrackPoint(timestamp=_at(0), latitude=50.0, longitude=9.0),
+        TrackPoint(timestamp=_at(1), latitude=50.0, longitude=9.0),
+    ]
+
+    assert detect_stop_episodes(points) == []
+
+
+def test_split_detected_leg_and_apply_splits() -> None:
+    leg = DetectedLeg(
+        start=_at(0),
+        end=_at(12),
+        points=tuple(
+            TrackPoint(
+                timestamp=_at(minute), latitude=50.0 + minute / 1000, longitude=9.0
+            )
+            for minute in (0, 2, 4, 6, 8, 10, 12)
+        ),
+    )
+
+    stop_parts = split_detected_leg(leg, _at(4), _at(6))
+    assert stop_parts is not None
+    assert stop_parts[0].points[-1].timestamp == _at(4)
+    assert stop_parts[1].points[0].timestamp == _at(6)
+    assert [point.timestamp for point in stop_parts[1].points] == [
+        _at(6),
+        _at(8),
+        _at(10),
+        _at(12),
+    ]
+
+    point_parts = split_detected_leg(leg, _at(5))
+    assert point_parts is not None
+    assert point_parts[0].end == _at(4)
+    assert point_parts[1].start == _at(6)
+
+    assert split_detected_leg(leg, _at(0)) is None
+    assert split_detected_leg(leg, _at(12)) is None
+    assert split_detected_leg(leg, _at(1)) is None
+    assert split_detected_leg(leg, _at(11)) is None
+
+    split_legs = apply_leg_splits([leg], [(_at(4), _at(6)), (_at(8), None)])
+    assert [(item.start, item.end) for item in split_legs] == [
+        (_at(0), _at(4)),
+        (_at(6), _at(8)),
+        (_at(10), _at(12)),
+    ]
+
+
+def test_build_stop_detects_charging_with_energy_and_power() -> None:
+    vehicle = _vehicle(VEHICLE_TYPE_EV, battery_kwh=90.0)
+    stop = DetectedStop(
+        start=_at(10),
+        end=_at(30),
+        start_point=TrackPoint(timestamp=_at(10), latitude=50.0, longitude=9.0),
+        end_point=TrackPoint(timestamp=_at(30), latitude=50.0, longitude=9.0),
+    )
+    battery = _series([(_at(9), 20.0), (_at(20), 40.0), (_at(30), 57.0)])
+
+    result = build_stop(
+        vehicle,
+        "stop-1",
+        stop,
+        battery_series=battery,
+        fuel_series=[],
+    )
+
+    assert result["kind"] == STOP_KIND_CHARGING
+    assert result["duration_s"] == 20 * 60
+    assert result["electric_gain_pct"] == 37.0
+    assert result["electric_gain_kwh"] == 33.3
+    assert result["charging_power_kw"] == 99.9
+    assert result["fuel_gain_l"] is None
+    assert result["start_point"] == [50.0, 9.0]
+
+
+def test_build_stop_detects_refueling_and_phev_both() -> None:
+    stop = DetectedStop(
+        start=_at(10),
+        end=_at(20),
+        start_point=TrackPoint(timestamp=_at(10), latitude=50.0, longitude=9.0),
+        end_point=TrackPoint(timestamp=_at(20), latitude=50.0, longitude=9.0),
+    )
+    ice = _vehicle(
+        VEHICLE_TYPE_ICE,
+        tank_l=50.0,
+        roles=(ROLE_TRACKER, ROLE_ODOMETER, ROLE_FUEL_LEVEL),
+    )
+    fuel_only = build_stop(
+        ice,
+        "stop-ice",
+        stop,
+        battery_series=[],
+        fuel_series=_series([(_at(9), 30.0), (_at(20), 80.0)]),
+    )
+    assert fuel_only["kind"] == STOP_KIND_REFUELING
+    assert fuel_only["fuel_gain_pct"] == 50.0
+    assert fuel_only["fuel_gain_l"] == 25.0
+    assert fuel_only["electric_gain_kwh"] is None
+    assert fuel_only["charging_power_kw"] is None
+
+    phev = _vehicle(
+        VEHICLE_TYPE_PHEV,
+        battery_kwh=60.0,
+        tank_l=50.0,
+        roles=(
+            ROLE_TRACKER,
+            ROLE_ODOMETER,
+            ROLE_BATTERY_LEVEL,
+            ROLE_FUEL_LEVEL,
+        ),
+    )
+    both = build_stop(
+        phev,
+        "stop-phev",
+        stop,
+        battery_series=_series([(_at(9), 40.0), (_at(20), 50.0)]),
+        fuel_series=_series([(_at(9), 20.0), (_at(20), 40.0)]),
+    )
+    assert both["kind"] == STOP_KIND_BOTH
+    assert both["electric_gain_kwh"] == 6.0
+    assert both["fuel_gain_l"] == 10.0
+
+
+def test_build_stop_ignores_level_noise_and_handles_missing_capacity() -> None:
+    stop = DetectedStop(
+        start=_at(10),
+        end=_at(20),
+        start_point=TrackPoint(timestamp=_at(10), latitude=50.0, longitude=9.0),
+        end_point=TrackPoint(timestamp=_at(20), latitude=50.0, longitude=9.0),
+    )
+    stay = build_stop(
+        _vehicle(VEHICLE_TYPE_EV, battery_kwh=90.0),
+        "stop-noise",
+        stop,
+        battery_series=_series([(_at(9), 68.0), (_at(20), 70.0)]),
+        fuel_series=[],
+    )
+    assert stay["kind"] == STOP_KIND_STOP
+    assert stay["electric_gain_pct"] is None
+    assert stay["electric_gain_kwh"] is None
+
+    no_capacity = build_stop(
+        _vehicle(VEHICLE_TYPE_EV, battery_kwh=None),
+        "stop-no-capacity",
+        stop,
+        battery_series=_series([(_at(9), 40.0), (_at(20), 46.0)]),
+        fuel_series=[],
+    )
+    assert no_capacity["kind"] == STOP_KIND_CHARGING
+    assert no_capacity["electric_gain_pct"] == 6.0
+    assert no_capacity["electric_gain_kwh"] is None
+    assert no_capacity["charging_power_kw"] is None
 
 
 def test_nearest_series_value_respects_tolerance() -> None:
