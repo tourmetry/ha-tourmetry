@@ -6,7 +6,7 @@ from typing import Final
 
 DOMAIN: Final = "tourmetry"
 BRAND_NAME: Final = "TourMetry"
-VERSION: Final = "0.1.4"
+VERSION: Final = "0.2.0"
 
 REPOSITORY_URL: Final = "https://github.com/tourmetry/ha-tourmetry"
 
@@ -68,3 +68,21 @@ NUMERIC_FIELD: Final = "value"
 
 PREVIEW_DAYS: Final = 30
 PREVIEW_LIMIT: Final = 5
+
+# Trip sync and detection
+STORAGE_VERSION: Final = 1
+DEFAULT_SYNC_DAYS: Final = 30
+MAX_SYNC_DAYS: Final = 3650
+BOUNDARY_TOLERANCE_S: Final = 600.0
+MOVING_MIN_DISTANCE_M: Final = 150.0
+STOP_THRESHOLD_MINUTES: Final = 15
+MIN_TRIP_DURATION_S: Final = 120.0
+MIN_TRIP_DISTANCE_M: Final = 300.0
+
+QUALITY_GPS_DISTANCE_FALLBACK: Final = "gps_distance_fallback"
+QUALITY_ODOMETER_MISSING: Final = "odometer_missing"
+QUALITY_ODOMETER_INVALID: Final = "odometer_invalid"
+QUALITY_LEVEL_MISSING: Final = "level_missing"
+QUALITY_CAPACITY_MISSING: Final = "capacity_missing"
+QUALITY_ENERGY_DELTA_INVALID: Final = "energy_delta_invalid"
+QUALITY_UNIT_UNSUPPORTED: Final = "unit_unsupported"

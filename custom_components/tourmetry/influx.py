@@ -292,6 +292,25 @@ class InfluxDB1Client:
             unit=unit_hint,
         )
 
+    @staticmethod
+    def _points_from_series(
+        series: list[InfluxSeries], fields: tuple[str, ...]
+    ) -> list[PreviewPoint]:
+        points: list[PreviewPoint] = []
+        for item in series:
+            for row in item.values:
+                data = dict(zip(item.columns, row, strict=False))
+                timestamp = data.pop("time", None)
+                if not isinstance(timestamp, datetime):
+                    continue
+                points.append(
+                    PreviewPoint(
+                        timestamp=timestamp,
+                        values={field: data.get(field) for field in fields},
+                    )
+                )
+        return points
+
     async def async_preview_binding(
         self,
         binding: EntityBinding,
@@ -310,19 +329,32 @@ class InfluxDB1Client:
         )
         series = await self.async_query(query)
 
-        points: list[PreviewPoint] = []
-        for item in series:
-            for row in item.values:
-                data = dict(zip(item.columns, row, strict=False))
-                timestamp = data.pop("time", None)
-                if not isinstance(timestamp, datetime):
-                    continue
-                points.append(
-                    PreviewPoint(
-                        timestamp=timestamp,
-                        values={field: data.get(field) for field in binding.fields},
-                    )
-                )
-
+        points = self._points_from_series(series, binding.fields)
         points.sort(key=lambda point: point.timestamp, reverse=True)
         return RolePreview(binding=binding, points=tuple(points))
+
+    async def async_fetch_binding(
+        self,
+        binding: EntityBinding,
+        start: datetime,
+        end: datetime,
+    ) -> list[PreviewPoint]:
+        """Fetch all samples for a binding in a time range, ascending."""
+        selected_fields = ", ".join(quote_identifier(field) for field in binding.fields)
+        start_literal = quote_literal(
+            start.astimezone(UTC).isoformat().replace("+00:00", "Z")
+        )
+        end_literal = quote_literal(
+            end.astimezone(UTC).isoformat().replace("+00:00", "Z")
+        )
+        query = (
+            f"SELECT {selected_fields} "
+            f"FROM {quote_identifier(binding.measurement)} "
+            f'WHERE "entity_id" = {quote_literal(binding.object_id)} '
+            f"AND time >= {start_literal} AND time < {end_literal} "
+            "ORDER BY time ASC"
+        )
+        series = await self.async_query(query)
+        points = self._points_from_series(series, binding.fields)
+        points.sort(key=lambda point: point.timestamp)
+        return points

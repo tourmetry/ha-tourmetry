@@ -107,6 +107,7 @@ def test_setup_registers_static_path_view_and_panel_once(
 
     assert entry.runtime_data is not None
     assert entry.runtime_data.client.config.database == "homeassistant"
+    assert entry.runtime_data.manager is not None
 
     assert len(hass.http.registered) == 1
     static_config = hass.http.registered[0][0]
@@ -114,10 +115,15 @@ def test_setup_registers_static_path_view_and_panel_once(
     assert static_config.path == str(tourmetry.PANEL_DIR)
     assert static_config.cache_headers is False
 
-    assert len(hass.http.views) == 2
+    assert len(hass.http.views) == 7
     assert {view.url for view in hass.http.views} == {
         "/api/tourmetry/vehicles",
         "/api/tourmetry/vehicles/{vehicle_id}/preview",
+        "/api/tourmetry/vehicles/{vehicle_id}/journeys",
+        "/api/tourmetry/journeys/{journey_id}",
+        "/api/tourmetry/vehicles/{vehicle_id}/sync",
+        "/api/tourmetry/journeys/merge",
+        "/api/tourmetry/journeys/{journey_id}/split",
     }
 
     assert len(ha_calls.panel) == 1
@@ -138,7 +144,7 @@ def test_setup_registers_static_path_view_and_panel_once(
 
     assert _setup(hass, FakeEntry()) is True
     assert len(hass.http.registered) == 1
-    assert len(hass.http.views) == 2
+    assert len(hass.http.views) == 7
     assert len(ha_calls.panel) == 1
 
 

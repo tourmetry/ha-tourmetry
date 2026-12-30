@@ -7,11 +7,11 @@
 
 **TourMetry** is a Home Assistant custom integration that turns vehicle location history from InfluxDB into a clear trip log: routes on a map, duration, distance and average consumption for electric, combustion and plug-in hybrid vehicles.
 
-> **Status: M1 – data connection.** TourMetry connects read-only to InfluxDB 1.x and lets you configure vehicles with automatic entity-to-measurement discovery and a data preview. Trip detection and the map follow in M2–M3. Do not use this version for production trip logging yet.
+> **Status: M2 – trip analysis.** TourMetry connects read-only to InfluxDB 1.x, configures vehicles with automatic entity-to-measurement discovery, detects trips with legs and stops, and calculates distance, duration and consumption. The map and road matching follow in M3. This is still a pre-beta version; do not rely on it as your only trip log yet.
 
 ## Features
 
-**Available now (M1):**
+**Available now (M2):**
 
 - Sidebar panel for desktop and the Home Assistant Companion App
 - Read-only InfluxDB 1.x connection with connection test and schema discovery
@@ -19,15 +19,19 @@
 - Automatic InfluxDB mapping for tracker, odometer, battery level and fuel level
 - Preview of discovered measurements, fields and latest samples before saving a vehicle
 - Optional manual battery/tank capacities (no default capacities are assumed)
+- Automatic trip detection from tracker data with segmentation into legs at longer stops
+- Local Home Assistant cache for derived trips (30-day refresh window, no writes to InfluxDB)
+- Trip list grouped by day and a detail view with metrics, legs, stops and data-quality notes
+- Distance source transparency: odometer delta first, raw GPS track as fallback
+- Separate electric and fuel consumption for PHEVs; merged journeys sum leg energy over total distance
+- Merge adjacent trips and split merged journeys into their legs again
 - German and English UI; metric and imperial display units
 
 **Planned:**
 
-- Automatic trip detection and trip list (M2)
-- Distance, total/driving duration and average consumption with transparent data sources (M2)
-- Merge adjacent legs into one journey, e.g. when a longer trip includes a charging or refuelling stop (M2)
 - MapLibre map with optional road map matching (M3)
 - InfluxDB 2.x/3.x adapters and public beta polish (after M3)
+- Configurable per-vehicle detection thresholds
 
 ## Installation
 
@@ -55,7 +59,16 @@ Manual installation: copy `custom_components/tourmetry` into your Home Assistant
    - **Plug-in hybrid:** all of the above
    Usable battery capacity and tank capacity are optional and have no default values.
 5. TourMetry looks up matching measurements by the `entity_id` tag, picks fields containing the expected values and shows the discovered mappings together with the latest samples.
-6. Confirm to save the vehicle. The panel lists configured vehicles and shows a **live data preview** with the latest samples from InfluxDB; use **Refresh** to reload it.
+6. Confirm to save the vehicle. The panel lists configured vehicles and shows a **live data preview** with the latest samples from InfluxDB; use **Refresh** to reload it. Selecting a vehicle also loads its trips; the first trip analysis runs automatically from InfluxDB.
+
+### Trip detection and metrics
+
+- **Detection defaults:** consecutive tracker points more than 150 m apart count as movement. Movement phases are grouped into a leg while stops are shorter than 15 minutes; longer stops split the trip into separate legs. Episodes shorter than 2 minutes or 300 metres are ignored. Repeated identical coordinates are collapsed while keeping their dwell time.
+- **Sync:** the first sync reads the last 30 days from InfluxDB. Each manual **Sync now** refreshes that window, re-detects legs and stores derived trips in Home Assistant's local storage. Merge/split decisions are kept across syncs and restarts. No raw history is written back to InfluxDB.
+- **Distance:** TourMetry prefers the difference between odometer readings around the leg boundaries. If no plausible odometer delta is available, it falls back to the summed GPS track distance and adds a visible quality note. Road-matched distance joins as an additional source in M3.
+- **Consumption:** for level sensors in `%`, the drop between leg boundaries is multiplied by the manually configured usable battery capacity (kWh) or tank capacity (litres). Direct energy (`kWh`, `Wh`) and volume (`L`, `gal`) units are also supported. Daily counter entities are never used as per-trip values.
+- **Merged journeys:** energy and distance are summed across the merged legs; consumption is total energy divided by total distance, never an average of averages. For PHEVs electric and fuel metrics stay separate.
+- **Merge/split:** open a trip in the panel to merge it with the chronologically previous or next trip, or split a merged journey back into its detected legs.
 
 ### InfluxDB requirements
 
@@ -63,7 +76,9 @@ TourMetry expects the standard schema written by the Home Assistant **InfluxDB**
 
 - Device tracker: fields `latitude` and `longitude` (measurement is usually the entity ID)
 - Sensors: numeric field `value`, usually in a measurement named after the unit (`km`, `%`, `L`, …) with the `entity_id` tag set to the entity ID without its domain
+- Odometer and level entities should be cumulative distance and current level (not daily counters)
 - A read-only InfluxDB user is sufficient; TourMetry never writes to InfluxDB
+- Sparse tracker updates are tolerated; a long gap can result in separate legs that you can merge in the panel
 
 ### Changing the connection later
 
@@ -88,7 +103,7 @@ TourMetry never writes to InfluxDB. All raw trip data stays in your Home Assista
 ```bash
 cd frontend
 npm ci
-npm run dev        # local browser preview of the panel placeholder
+npm run dev        # local browser preview of the panel
 npm run typecheck
 npm run build      # writes custom_components/tourmetry/frontend/dist/tourmetry-panel.js
 ```
@@ -111,7 +126,7 @@ The tests in `tests/` run without a full Home Assistant installation. CI additio
 
 ### Real Home Assistant integration tests
 
-`tests_ha/` runs config and subentry flows against a real Home Assistant core. The test plugin currently targets Home Assistant 2026.10.x and needs Python 3.14:
+`tests_ha/` runs config and subentry flows, trip sync/merge/split API calls and storage persistence against a real Home Assistant core. The test plugin currently targets Home Assistant 2026.10.x and needs Python 3.14:
 
 ```bash
 python3.14 -m venv .venv-ha

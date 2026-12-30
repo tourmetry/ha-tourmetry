@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-30
+
+### Added
+
+- Read-only InfluxDB trip sync for configured vehicles with a local Home Assistant Store cache; the first sync reads the last 30 days and refreshes on demand
+- Trip detection from tracker data with duplicate-coordinate compression, sparse-point tolerance and configurable default thresholds (150 m movement radius, 15 min stop split, 2 min / 300 m minimum leg)
+- Per-leg metrics: distance from odometer delta with raw GPS fallback and quality flags, total and driving duration, and separate electric/fuel energy and consumption for EV, ICE and PHEV
+- PHEV support with separate electric and fuel metrics; merged journeys sum leg energy over total distance instead of averaging averages
+- Journey merging of adjacent trips, splitting merged journeys back into their legs, and preservation of merge decisions across syncs and restarts
+- New authenticated API endpoints: `/api/tourmetry/vehicles/{id}/journeys`, `/api/tourmetry/journeys/{id}`, `/api/tourmetry/vehicles/{id}/sync`, `/api/tourmetry/journeys/merge` and `/api/tourmetry/journeys/{id}/split`
+- Panel trip list grouped by day with vehicle selection, manual sync, metrics detail, legs/stops timeline, quality notes, merge/split actions and metric/imperial display units
+- Unit tests for trip detection, EV/ICE/PHEV metrics, boundary sampling, manager sync/persistence/merge/split and new API views; real Home Assistant integration test for sync, merge, split and reload persistence
+
+### Changed
+
+- Panel milestone and feature copy updated to M2; the vehicle button now opens both trips and the live data preview
+- README documents trip detection defaults, metric calculation, merge/split behavior and InfluxDB schema expectations
+
 ## [0.1.4] - 2026-12-29
 
 ### Added

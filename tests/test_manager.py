@@ -1,0 +1,358 @@
+"""Tests for trip synchronization, persistence and journey merging."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from custom_components.tourmetry.const import (
+    CONF_ENTITY_BINDINGS,
+    CONF_USABLE_BATTERY_KWH,
+    CONF_VEHICLE_TYPE,
+    ROLE_BATTERY_LEVEL,
+    ROLE_ODOMETER,
+    ROLE_TRACKER,
+    SUBENTRY_TYPE_VEHICLE,
+    VEHICLE_TYPE_EV,
+)
+from custom_components.tourmetry.influx import InfluxConnectionError
+from custom_components.tourmetry.manager import (
+    JourneyOperationError,
+    TourmetryManager,
+    VehicleNotFoundError,
+)
+from custom_components.tourmetry.models import (
+    EntityBinding,
+    PreviewPoint,
+)
+
+BASE = datetime(2026, 12, 27, 8, 0, tzinfo=UTC)
+NOW = datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
+
+
+def _at(minutes: float) -> datetime:
+    return BASE + timedelta(minutes=minutes)
+
+
+def _tracker_point(timestamp: datetime, latitude: float) -> PreviewPoint:
+    return PreviewPoint(
+        timestamp=timestamp,
+        values={"latitude": latitude, "longitude": 9.0},
+    )
+
+
+def _value_point(timestamp: datetime, value: float) -> PreviewPoint:
+    return PreviewPoint(timestamp=timestamp, values={"value": value})
+
+
+def _scripted_data() -> dict[str, list[PreviewPoint]]:
+    return {
+        ROLE_TRACKER: [
+            _tracker_point(_at(0), 50.0),
+            _tracker_point(_at(5), 50.0),
+            _tracker_point(_at(10), 50.01),
+            _tracker_point(_at(12), 50.02),
+            _tracker_point(_at(30), 50.02),
+            _tracker_point(_at(35), 50.03),
+            _tracker_point(_at(38), 50.04),
+            _tracker_point(_at(55), 50.04),
+            _tracker_point(_at(60), 50.05),
+            _tracker_point(_at(63), 50.06),
+        ],
+        ROLE_ODOMETER: [
+            _value_point(_at(5), 100.0),
+            _value_point(_at(12), 102.0),
+            _value_point(_at(30), 102.0),
+            _value_point(_at(38), 105.0),
+            _value_point(_at(55), 105.0),
+            _value_point(_at(63), 108.0),
+        ],
+        ROLE_BATTERY_LEVEL: [
+            _value_point(_at(3), 80.0),
+            _value_point(_at(11), 76.0),
+            _value_point(_at(29), 76.0),
+            _value_point(_at(37), 70.0),
+            _value_point(_at(54), 70.0),
+            _value_point(_at(62), 67.0),
+        ],
+    }
+
+
+class FakeStore:
+    """In-memory store with load/save calls."""
+
+    def __init__(self, data: dict[str, Any] | None = None) -> None:
+        self.data = data
+        self.saves = 0
+
+    async def async_load(self) -> dict[str, Any] | None:
+        return self.data
+
+    async def async_save(self, data: dict[str, Any]) -> None:
+        self.data = data
+        self.saves += 1
+
+
+class FakeClient:
+    """Fake Influx client returning scripted series by role."""
+
+    def __init__(
+        self,
+        data: dict[str, list[PreviewPoint]] | None = None,
+        *,
+        error: Exception | None = None,
+    ) -> None:
+        self.data = data or {}
+        self.error = error
+        self.calls: list[tuple[str, datetime, datetime]] = []
+
+    async def async_fetch_binding(
+        self,
+        binding: EntityBinding,
+        start: datetime,
+        end: datetime,
+    ) -> list[PreviewPoint]:
+        self.calls.append((binding.role, start, end))
+        if self.error is not None:
+            raise self.error
+        return [
+            point
+            for point in self.data.get(binding.role, [])
+            if start <= point.timestamp < end
+        ]
+
+
+class FakeSubentry:
+    def __init__(self, vehicle_id: str = "vehicle-1") -> None:
+        tracker = EntityBinding.create(
+            role=ROLE_TRACKER,
+            entity_id="device_tracker.car",
+            measurement="device_tracker.car",
+            fields=("latitude", "longitude"),
+        )
+        odometer = EntityBinding.create(
+            role=ROLE_ODOMETER,
+            entity_id="sensor.car_odometer",
+            measurement="km",
+            fields=("value",),
+            unit="km",
+        )
+        battery = EntityBinding.create(
+            role=ROLE_BATTERY_LEVEL,
+            entity_id="sensor.car_battery",
+            measurement="%",
+            fields=("value",),
+            unit="%",
+        )
+        self.subentry_id = vehicle_id
+        self.title = "Test Car"
+        self.unique_id = "device_tracker.car"
+        self.data = {
+            CONF_VEHICLE_TYPE: VEHICLE_TYPE_EV,
+            CONF_USABLE_BATTERY_KWH: 90.0,
+            CONF_ENTITY_BINDINGS: {
+                ROLE_TRACKER: tracker.as_dict(),
+                ROLE_ODOMETER: odometer.as_dict(),
+                ROLE_BATTERY_LEVEL: battery.as_dict(),
+            },
+        }
+
+
+class FakeEntry:
+    def __init__(self, subentries: list[FakeSubentry]) -> None:
+        self.subentries = subentries
+
+    def get_subentries_of_type(self, subentry_type: str) -> list[FakeSubentry]:
+        assert subentry_type == SUBENTRY_TYPE_VEHICLE
+        return self.subentries
+
+
+class FakeConfigEntries:
+    def __init__(self, entry: FakeEntry) -> None:
+        self.entry = entry
+
+    def async_get_entry(self, entry_id: str) -> FakeEntry:
+        assert entry_id == "entry-1"
+        return self.entry
+
+
+class FakeHass:
+    def __init__(self, subentries: list[FakeSubentry] | None = None) -> None:
+        self.config_entries = FakeConfigEntries(
+            FakeEntry(subentries if subentries is not None else [FakeSubentry()])
+        )
+
+
+def _manager(
+    *,
+    client: FakeClient | None = None,
+    store: FakeStore | None = None,
+    hass: FakeHass | None = None,
+) -> tuple[TourmetryManager, FakeStore]:
+    actual_store = store or FakeStore()
+    manager = TourmetryManager(
+        hass or FakeHass(),  # type: ignore[arg-type]
+        "entry-1",
+        client or FakeClient(_scripted_data()),  # type: ignore[arg-type]
+        store=actual_store,  # type: ignore[arg-type]
+    )
+    return manager, actual_store
+
+
+def test_sync_detects_legs_and_builds_journeys() -> None:
+    manager, store = _manager()
+    asyncio.run(manager.async_load())
+
+    result = asyncio.run(manager.async_sync_vehicle("vehicle-1", days=1, now=NOW))
+
+    assert result["legs"] == 3
+    assert result["journeys"] == 3
+    assert result["last_sync"] == NOW.isoformat()
+    assert store.saves == 1
+
+    listing = manager.list_journeys("vehicle-1")
+    assert listing["last_sync"] == NOW.isoformat()
+    journeys = sorted(listing["journeys"], key=lambda journey: journey["start"])
+    assert len(journeys) == 3
+
+    first = journeys[0]
+    assert first["start"] == _at(5).isoformat()
+    assert first["end"] == _at(12).isoformat()
+    assert first["distance_m"] == 2000.0
+    assert first["distance_source"] == "odometer"
+    assert first["electric_energy_kwh"] == 3.6
+    assert first["electric_consumption_kwh_100km"] == 180.0
+    assert first["electric_estimated"] is True
+    assert first["legs"][0]["id"].endswith("-leg-1798358700000")
+    assert "track" not in first["legs"][0]
+
+
+def test_sync_updates_last_sync_without_duplicate_legs() -> None:
+    manager, _ = _manager()
+    asyncio.run(manager.async_load())
+
+    asyncio.run(manager.async_sync_vehicle("vehicle-1", days=1, now=NOW))
+    asyncio.run(
+        manager.async_sync_vehicle("vehicle-1", days=1, now=NOW + timedelta(minutes=5))
+    )
+
+    listing = manager.list_journeys("vehicle-1")
+    assert len(listing["journeys"]) == 3
+    assert listing["last_sync"] == (NOW + timedelta(minutes=5)).isoformat()
+
+
+def test_merge_adjacent_journeys_and_split_again() -> None:
+    manager, _ = _manager()
+    asyncio.run(manager.async_load())
+    asyncio.run(manager.async_sync_vehicle("vehicle-1", days=1, now=NOW))
+    journeys = sorted(
+        manager.list_journeys("vehicle-1")["journeys"],
+        key=lambda journey: journey["start"],
+    )
+    first_id = journeys[0]["id"]
+    second_id = journeys[1]["id"]
+
+    merged = asyncio.run(manager.async_merge_journeys([first_id, second_id]))
+
+    assert merged["merged"] is True
+    assert merged["id"] == first_id
+    assert len(merged["legs"]) == 2
+    assert merged["start"] == _at(5).isoformat()
+    assert merged["end"] == _at(38).isoformat()
+    assert merged["total_duration_s"] == 33 * 60
+    assert merged["driving_duration_s"] == 15 * 60
+    assert merged["stops"] == [
+        {
+            "start": _at(12).isoformat(),
+            "end": _at(30).isoformat(),
+            "duration_s": 18 * 60,
+        }
+    ]
+    assert merged["distance_m"] == 5000.0
+    assert merged["electric_energy_kwh"] == 9.0
+    assert merged["electric_consumption_kwh_100km"] == 180.0
+    assert len(manager.list_journeys("vehicle-1")["journeys"]) == 2
+
+    split_result = asyncio.run(manager.async_split_journey(merged["id"]))
+
+    assert len(split_result) == 2
+    assert all(journey["merged"] is False for journey in split_result)
+    assert len(manager.list_journeys("vehicle-1")["journeys"]) == 3
+    with pytest.raises(JourneyOperationError):
+        asyncio.run(manager.async_split_journey(split_result[0]["id"]))
+
+
+def test_merge_requires_adjacent_journeys() -> None:
+    manager, _ = _manager()
+    asyncio.run(manager.async_load())
+    asyncio.run(manager.async_sync_vehicle("vehicle-1", days=1, now=NOW))
+    journeys = sorted(
+        manager.list_journeys("vehicle-1")["journeys"],
+        key=lambda journey: journey["start"],
+    )
+
+    with pytest.raises(JourneyOperationError, match="adjacent"):
+        asyncio.run(
+            manager.async_merge_journeys([journeys[0]["id"], journeys[2]["id"]])
+        )
+
+
+def test_merge_survives_resync_and_restart() -> None:
+    manager, store = _manager()
+    asyncio.run(manager.async_load())
+    asyncio.run(manager.async_sync_vehicle("vehicle-1", days=1, now=NOW))
+    journeys = sorted(
+        manager.list_journeys("vehicle-1")["journeys"],
+        key=lambda journey: journey["start"],
+    )
+    merged = asyncio.run(
+        manager.async_merge_journeys([journeys[0]["id"], journeys[1]["id"]])
+    )
+
+    result = asyncio.run(
+        manager.async_sync_vehicle("vehicle-1", days=1, now=NOW + timedelta(minutes=10))
+    )
+    assert result["journeys"] == 2
+    listing = manager.list_journeys("vehicle-1")["journeys"]
+    assert any(
+        journey["id"] == merged["id"] and journey["merged"] for journey in listing
+    )
+
+    restarted, _ = _manager(store=store)
+    asyncio.run(restarted.async_load())
+    reloaded = restarted.get_journey(merged["id"])
+    assert reloaded["merged"] is True
+    assert len(reloaded["legs"]) == 2
+
+
+def test_sync_error_keeps_previous_data() -> None:
+    manager, _ = _manager()
+    asyncio.run(manager.async_load())
+    asyncio.run(manager.async_sync_vehicle("vehicle-1", days=1, now=NOW))
+
+    failing = _manager(
+        client=FakeClient(_scripted_data(), error=InfluxConnectionError("offline")),
+        store=FakeStore(manager._data),  # noqa: SLF001
+        hass=FakeHass(),
+    )[0]
+    asyncio.run(failing.async_load())
+    with pytest.raises(InfluxConnectionError):
+        asyncio.run(failing.async_sync_vehicle("vehicle-1", days=1, now=NOW))
+
+    assert len(failing.list_journeys("vehicle-1")["journeys"]) == 3
+    assert failing.list_journeys("vehicle-1")["last_sync"] == NOW.isoformat()
+
+
+def test_unknown_vehicle_and_invalid_days() -> None:
+    manager, _ = _manager()
+    asyncio.run(manager.async_load())
+
+    with pytest.raises(VehicleNotFoundError):
+        manager.list_journeys("unknown")
+    with pytest.raises(VehicleNotFoundError):
+        asyncio.run(manager.async_sync_vehicle("unknown", days=1, now=NOW))
+    with pytest.raises(JourneyOperationError):
+        asyncio.run(manager.async_sync_vehicle("vehicle-1", days=0, now=NOW))

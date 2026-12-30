@@ -10,9 +10,13 @@ from urllib.parse import urlsplit, urlunsplit
 
 from .const import (
     CONF_DATABASE,
+    CONF_ENTITY_BINDINGS,
     CONF_PASSWORD,
+    CONF_TANK_CAPACITY_L,
     CONF_URL,
+    CONF_USABLE_BATTERY_KWH,
     CONF_USERNAME,
+    CONF_VEHICLE_TYPE,
     CONF_VERIFY_SSL,
     DEFAULT_DATABASE,
     DEFAULT_VERIFY_SSL,
@@ -139,6 +143,39 @@ class EntityBinding:
             measurement=str(data["measurement"]),
             fields=tuple(str(field) for field in data["fields"]),
             unit=str(data["unit"]) if data.get("unit") is not None else None,
+        )
+
+
+@dataclass(frozen=True)
+class VehicleConfig:
+    """Resolved vehicle configuration used by the trip engine."""
+
+    vehicle_id: str
+    name: str
+    vehicle_type: str
+    usable_battery_kwh: float | None
+    tank_capacity_l: float | None
+    bindings: dict[str, EntityBinding]
+
+    @classmethod
+    def from_subentry(cls, subentry: Any) -> VehicleConfig:
+        """Create a vehicle config from a config subentry."""
+        data = subentry.data
+        raw_bindings = data.get(CONF_ENTITY_BINDINGS) or {}
+        bindings = {
+            str(role): EntityBinding.from_dict(binding_data)
+            for role, binding_data in raw_bindings.items()
+            if isinstance(binding_data, dict)
+        }
+        battery = data.get(CONF_USABLE_BATTERY_KWH)
+        tank = data.get(CONF_TANK_CAPACITY_L)
+        return cls(
+            vehicle_id=str(subentry.subentry_id),
+            name=str(subentry.title),
+            vehicle_type=str(data.get(CONF_VEHICLE_TYPE) or ""),
+            usable_battery_kwh=float(battery) if battery is not None else None,
+            tank_capacity_l=float(tank) if tank is not None else None,
+            bindings=bindings,
         )
 
 

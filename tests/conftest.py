@@ -53,6 +53,26 @@ def async_get_clientsession(hass: Any, verify_ssl: bool = True) -> Any:
     return getattr(hass, "session", None)
 
 
+class FakeStore:
+    """In-memory Home Assistant Store placeholder."""
+
+    def __init__(self, hass: Any, version: int, key: str) -> None:
+        self.hass = hass
+        self.version = version
+        self.key = key
+
+    def _storage(self) -> dict[str, Any]:
+        if not hasattr(self.hass, "storage_data"):
+            self.hass.storage_data = {}
+        return self.hass.storage_data
+
+    async def async_load(self) -> Any:
+        return self._storage().get(self.key)
+
+    async def async_save(self, data: Any) -> None:
+        self._storage()[self.key] = data
+
+
 def callback(func: Any) -> Any:
     """Pass through for the Home Assistant callback decorator."""
     return func
@@ -273,6 +293,7 @@ def _install_home_assistant_stubs() -> None:
     helpers.__path__ = []  # type: ignore[attr-defined]
     selector_module = types.ModuleType("homeassistant.helpers.selector")
     aiohttp_client = types.ModuleType("homeassistant.helpers.aiohttp_client")
+    storage_module = types.ModuleType("homeassistant.helpers.storage")
 
     panel_custom.async_register_panel = async_register_panel
     frontend.async_remove_panel = async_remove_panel
@@ -307,12 +328,14 @@ def _install_home_assistant_stubs() -> None:
     selector_module.TextSelectorType = TextSelectorType
 
     aiohttp_client.async_get_clientsession = async_get_clientsession
+    storage_module.Store = FakeStore
 
     components.panel_custom = panel_custom
     components.frontend = frontend
     components.http = http
     helpers.selector = selector_module
     helpers.aiohttp_client = aiohttp_client
+    helpers.storage = storage_module
     ha.components = components
     ha.core = core
     ha.config_entries = config_entries
@@ -330,6 +353,7 @@ def _install_home_assistant_stubs() -> None:
     sys.modules["homeassistant.helpers"] = helpers
     sys.modules["homeassistant.helpers.selector"] = selector_module
     sys.modules["homeassistant.helpers.aiohttp_client"] = aiohttp_client
+    sys.modules["homeassistant.helpers.storage"] = storage_module
 
 
 _install_home_assistant_stubs()

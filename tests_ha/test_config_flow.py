@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -24,6 +24,7 @@ from custom_components.tourmetry.const import (
     CONF_VEHICLE_TYPE,
     CONF_VERIFY_SSL,
     DOMAIN,
+    ROLE_BATTERY_LEVEL,
     ROLE_ODOMETER,
     ROLE_TRACKER,
     SUBENTRY_TYPE_VEHICLE,
@@ -136,10 +137,74 @@ async def _create_entry(hass: HomeAssistant) -> config_entries.ConfigEntry:
     return entry
 
 
+def _ev_preview_mock_with_battery() -> AsyncMock:
+    tracker = EntityBinding.create(
+        role=ROLE_TRACKER,
+        entity_id=TRACKER_ENTITY,
+        measurement=TRACKER_ENTITY,
+        fields=("latitude", "longitude"),
+    )
+    odometer = EntityBinding.create(
+        role=ROLE_ODOMETER,
+        entity_id=ODOMETER_ENTITY,
+        measurement="km",
+        fields=("value",),
+        unit="km",
+    )
+    battery = EntityBinding.create(
+        role=ROLE_BATTERY_LEVEL,
+        entity_id=BATTERY_ENTITY,
+        measurement="%",
+        fields=("value",),
+        unit="%",
+    )
+    previews = {
+        ROLE_TRACKER: RolePreview(
+            binding=tracker,
+            points=(
+                PreviewPoint(
+                    timestamp=datetime(2026, 12, 27, 8, 47, tzinfo=UTC),
+                    values={"latitude": 50.879, "longitude": 9.14078},
+                ),
+            ),
+        ),
+        ROLE_ODOMETER: RolePreview(
+            binding=odometer,
+            points=(
+                PreviewPoint(
+                    timestamp=datetime(2026, 12, 27, 8, 47, tzinfo=UTC),
+                    values={"value": 16855},
+                ),
+            ),
+        ),
+        ROLE_BATTERY_LEVEL: RolePreview(
+            binding=battery,
+            points=(
+                PreviewPoint(
+                    timestamp=datetime(2026, 12, 27, 8, 47, tzinfo=UTC),
+                    values={"value": 63},
+                ),
+            ),
+        ),
+    }
+    return AsyncMock(
+        return_value=(
+            {
+                ROLE_TRACKER: tracker,
+                ROLE_ODOMETER: odometer,
+                ROLE_BATTERY_LEVEL: battery,
+            },
+            previews,
+        )
+    )
+
+
 async def _add_vehicle(
-    hass: HomeAssistant, entry: config_entries.ConfigEntry
+    hass: HomeAssistant,
+    entry: config_entries.ConfigEntry,
+    preview_mock: AsyncMock | None = None,
 ) -> tuple[Any, AsyncMock]:
-    preview_mock = _sample_preview_mock()
+    preview_mock = preview_mock or _sample_preview_mock()
     with patch(
         "custom_components.tourmetry.config_flow.async_preview_vehicle",
         new=preview_mock,
@@ -301,3 +366,135 @@ async def test_vehicle_preview_api_returns_live_samples(
         "longitude": 9.14078,
     }
     assert roles[ROLE_ODOMETER]["samples"][0]["values"] == {"value": 16855}
+
+
+async def test_trip_sync_merge_split_and_persistence(
+    hass: HomeAssistant, hass_client: Any
+) -> None:
+    entry = await _create_entry(hass)
+    subentry, _ = await _add_vehicle(hass, entry, _ev_preview_mock_with_battery())
+    base = (datetime.now(UTC) - timedelta(days=1)).replace(
+        hour=8, minute=0, second=0, microsecond=0
+    )
+
+    def at(minutes: float) -> datetime:
+        return base + timedelta(minutes=minutes)
+
+    def tracker_point(minutes: float, latitude: float) -> PreviewPoint:
+        return PreviewPoint(
+            timestamp=at(minutes),
+            values={"latitude": latitude, "longitude": 9.0},
+        )
+
+    def value_point(minutes: float, value: float) -> PreviewPoint:
+        return PreviewPoint(timestamp=at(minutes), values={"value": value})
+
+    scripted = {
+        ROLE_TRACKER: [
+            tracker_point(0, 50.0),
+            tracker_point(5, 50.0),
+            tracker_point(10, 50.01),
+            tracker_point(12, 50.02),
+            tracker_point(30, 50.02),
+            tracker_point(35, 50.03),
+            tracker_point(38, 50.04),
+            tracker_point(55, 50.04),
+            tracker_point(60, 50.05),
+            tracker_point(63, 50.06),
+        ],
+        ROLE_ODOMETER: [
+            value_point(5, 100.0),
+            value_point(12, 102.0),
+            value_point(30, 102.0),
+            value_point(38, 105.0),
+            value_point(55, 105.0),
+            value_point(63, 108.0),
+        ],
+        ROLE_BATTERY_LEVEL: [
+            value_point(3, 80.0),
+            value_point(11, 76.0),
+            value_point(29, 76.0),
+            value_point(37, 70.0),
+            value_point(54, 70.0),
+            value_point(62, 67.0),
+        ],
+    }
+
+    async def fetch_for(
+        binding: EntityBinding, start: datetime, end: datetime
+    ) -> list[PreviewPoint]:
+        del start, end
+        return list(scripted.get(binding.role, []))
+
+    client = await hass_client()
+    vehicle_id = subentry.subentry_id
+    with patch(
+        "custom_components.tourmetry.influx.InfluxDB1Client.async_fetch_binding",
+        new=AsyncMock(side_effect=fetch_for),
+    ):
+        response = await client.post(f"/api/tourmetry/vehicles/{vehicle_id}/sync")
+        assert response.status == 200
+        sync_payload = await response.json()
+        assert sync_payload["status"] == "ok"
+        assert sync_payload["legs"] == 3
+        assert sync_payload["journeys"] == 3
+
+        response = await client.get(f"/api/tourmetry/vehicles/{vehicle_id}/journeys")
+        assert response.status == 200
+        listing = await response.json()
+        assert listing["last_sync"] == sync_payload["last_sync"]
+        journeys = sorted(listing["journeys"], key=lambda journey: journey["start"])
+        assert len(journeys) == 3
+        assert journeys[0]["distance_m"] == 2000.0
+        assert journeys[0]["electric_energy_kwh"] == 3.6
+        assert journeys[0]["electric_consumption_kwh_100km"] == 180.0
+
+        detail_response = await client.get(
+            f"/api/tourmetry/journeys/{journeys[0]['id']}"
+        )
+        assert detail_response.status == 200
+        detail = await detail_response.json()
+        assert detail["id"] == journeys[0]["id"]
+        assert len(detail["legs"]) == 1
+
+        merge_response = await client.post(
+            "/api/tourmetry/journeys/merge",
+            json={"journey_ids": [journeys[0]["id"], journeys[1]["id"]]},
+        )
+        assert merge_response.status == 200
+        merged = (await merge_response.json())["journey"]
+        assert merged["merged"] is True
+        assert merged["distance_m"] == 5000.0
+        assert merged["electric_energy_kwh"] == 9.0
+        assert len(merged["legs"]) == 2
+        assert len(merged["stops"]) == 1
+
+        split_response = await client.post(
+            f"/api/tourmetry/journeys/{merged['id']}/split"
+        )
+        assert split_response.status == 200
+        split_payload = await split_response.json()
+        assert len(split_payload["journeys"]) == 2
+
+        listing_response = await client.get(
+            f"/api/tourmetry/vehicles/{vehicle_id}/journeys"
+        )
+        listing = await listing_response.json()
+        assert len(listing["journeys"]) == 3
+
+        merge_response = await client.post(
+            "/api/tourmetry/journeys/merge",
+            json={"journey_ids": [journeys[0]["id"], journeys[1]["id"]]},
+        )
+        assert merge_response.status == 200
+        merged = (await merge_response.json())["journey"]
+
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    reloaded = hass.config_entries.async_get_entry(entry.entry_id)
+    assert reloaded.state is ConfigEntryState.LOADED
+    reloaded_listing = reloaded.runtime_data.manager.list_journeys(vehicle_id)
+    assert len(reloaded_listing["journeys"]) == 2
+    persisted_merged = reloaded.runtime_data.manager.get_journey(merged["id"])
+    assert persisted_merged["merged"] is True
+    assert len(persisted_merged["legs"]) == 2

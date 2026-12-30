@@ -12,10 +12,17 @@ from .const import (
     CONF_TANK_CAPACITY_L,
     CONF_USABLE_BATTERY_KWH,
     CONF_VEHICLE_TYPE,
+    DEFAULT_SYNC_DAYS,
     DOMAIN,
     SUBENTRY_TYPE_VEHICLE,
 )
 from .influx import InfluxError
+from .manager import (
+    JourneyNotFoundError,
+    JourneyOperationError,
+    TourmetryManager,
+    VehicleNotFoundError,
+)
 from .models import EntityBinding
 
 
@@ -26,6 +33,11 @@ def _find_vehicle(hass: Any, vehicle_id: str) -> tuple[Any, Any] | None:
             if subentry.subentry_id == vehicle_id:
                 return entry, subentry
     return None
+
+
+def _manager_for_entry(entry: Any) -> TourmetryManager | None:
+    runtime_data = getattr(entry, "runtime_data", None)
+    return getattr(runtime_data, "manager", None)
 
 
 def _binding_summary(binding: EntityBinding) -> dict[str, Any]:
@@ -138,3 +150,151 @@ class TourmetryVehiclePreviewView(HomeAssistantView):
                 "roles": list(roles),
             }
         )
+
+
+class TourmetryJourneysView(HomeAssistantView):
+    """Return journeys for one vehicle."""
+
+    url = "/api/tourmetry/vehicles/{vehicle_id}/journeys"
+    name = "api:tourmetry:journeys"
+    requires_auth = True
+
+    async def get(self, request: Any, vehicle_id: str) -> Any:
+        """Return journeys and sync metadata for a vehicle."""
+        hass = request.app["hass"]
+        found = _find_vehicle(hass, vehicle_id)
+        if found is None:
+            return self.json({"error": "vehicle_not_found"}, status_code=404)
+        entry, subentry = found
+        manager = _manager_for_entry(entry)
+        if manager is None:
+            return self.json({"error": "manager_not_ready"}, status_code=503)
+
+        try:
+            result = manager.list_journeys(vehicle_id)
+        except VehicleNotFoundError:
+            return self.json({"error": "vehicle_not_found"}, status_code=404)
+
+        result["vehicle"] = {
+            "id": subentry.subentry_id,
+            "name": subentry.title,
+            "vehicle_type": subentry.data.get(CONF_VEHICLE_TYPE),
+        }
+        return self.json(result)
+
+
+class TourmetryJourneyDetailView(HomeAssistantView):
+    """Return one journey with legs, stops and metrics."""
+
+    url = "/api/tourmetry/journeys/{journey_id}"
+    name = "api:tourmetry:journey_detail"
+    requires_auth = True
+
+    async def get(self, request: Any, journey_id: str) -> Any:
+        """Return a journey by ID."""
+        hass = request.app["hass"]
+        for entry in hass.config_entries.async_entries(DOMAIN):
+            manager = _manager_for_entry(entry)
+            if manager is None:
+                continue
+            try:
+                return self.json(manager.get_journey(journey_id))
+            except JourneyNotFoundError:
+                continue
+        return self.json({"error": "journey_not_found"}, status_code=404)
+
+
+class TourmetrySyncView(HomeAssistantView):
+    """Trigger a read-only InfluxDB sync for one vehicle."""
+
+    url = "/api/tourmetry/vehicles/{vehicle_id}/sync"
+    name = "api:tourmetry:sync"
+    requires_auth = True
+
+    async def post(self, request: Any, vehicle_id: str) -> Any:
+        """Sync a vehicle and return the number of detected trips."""
+        hass = request.app["hass"]
+        found = _find_vehicle(hass, vehicle_id)
+        if found is None:
+            return self.json({"error": "vehicle_not_found"}, status_code=404)
+        entry, _ = found
+        manager = _manager_for_entry(entry)
+        if manager is None:
+            return self.json({"error": "manager_not_ready"}, status_code=503)
+
+        try:
+            days = int(request.query.get("days", DEFAULT_SYNC_DAYS))
+        except (TypeError, ValueError):
+            return self.json({"error": "invalid_days"}, status_code=400)
+
+        try:
+            result = await manager.async_sync_vehicle(vehicle_id, days=days)
+        except VehicleNotFoundError:
+            return self.json({"error": "vehicle_not_found"}, status_code=404)
+        except JourneyOperationError as err:
+            return self.json({"error": str(err)}, status_code=400)
+        except InfluxError as err:
+            return self.json({"error": str(err)}, status_code=502)
+        return self.json({"status": "ok", **result})
+
+
+class TourmetryJourneyMergeView(HomeAssistantView):
+    """Merge adjacent journeys of one vehicle."""
+
+    url = "/api/tourmetry/journeys/merge"
+    name = "api:tourmetry:journey_merge"
+    requires_auth = True
+
+    async def post(self, request: Any) -> Any:
+        """Merge the provided adjacent journey IDs."""
+        hass = request.app["hass"]
+        try:
+            payload = await request.json()
+        except Exception:
+            return self.json({"error": "invalid_json"}, status_code=400)
+        journey_ids = payload.get("journey_ids") if isinstance(payload, dict) else None
+        if (
+            not isinstance(journey_ids, list)
+            or not journey_ids
+            or not all(isinstance(item, str) for item in journey_ids)
+        ):
+            return self.json({"error": "invalid_journey_ids"}, status_code=400)
+
+        for entry in hass.config_entries.async_entries(DOMAIN):
+            manager = _manager_for_entry(entry)
+            if manager is None:
+                continue
+            try:
+                result = await manager.async_merge_journeys(journey_ids)
+            except JourneyNotFoundError:
+                continue
+            except JourneyOperationError as err:
+                return self.json({"error": str(err)}, status_code=400)
+            return self.json({"journey": result})
+
+        return self.json({"error": "journey_not_found"}, status_code=404)
+
+
+class TourmetryJourneySplitView(HomeAssistantView):
+    """Split a merged journey back into single-leg journeys."""
+
+    url = "/api/tourmetry/journeys/{journey_id}/split"
+    name = "api:tourmetry:journey_split"
+    requires_auth = True
+
+    async def post(self, request: Any, journey_id: str) -> Any:
+        """Split one journey into its legs."""
+        hass = request.app["hass"]
+        for entry in hass.config_entries.async_entries(DOMAIN):
+            manager = _manager_for_entry(entry)
+            if manager is None:
+                continue
+            try:
+                result = await manager.async_split_journey(journey_id)
+            except JourneyNotFoundError:
+                continue
+            except JourneyOperationError as err:
+                return self.json({"error": str(err)}, status_code=400)
+            return self.json({"journeys": result})
+
+        return self.json({"error": "journey_not_found"}, status_code=404)

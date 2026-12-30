@@ -355,6 +355,40 @@ def test_preview_binding_without_rows_returns_empty() -> None:
     assert preview.points == ()
 
 
+def test_fetch_binding_uses_time_range_and_sorts_ascending() -> None:
+    binding = EntityBinding.create(
+        role=ROLE_TRACKER,
+        entity_id="device_tracker.car",
+        measurement="device_tracker.car",
+        fields=("latitude", "longitude"),
+    )
+    session = FakeSession(
+        [
+            _series_payload(
+                "device_tracker.car",
+                ["time", "latitude", "longitude"],
+                [
+                    [1798534800000, 50.2, 9.2],
+                    [1798531200000, 50.1, 9.1],
+                ],
+            )
+        ]
+    )
+    client = _client(session)
+    start = datetime(2026, 12, 1, tzinfo=UTC)
+    end = datetime(2026, 12, 31, tzinfo=UTC)
+
+    points = asyncio.run(client.async_fetch_binding(binding, start, end))
+
+    assert [point.values["latitude"] for point in points] == [50.1, 50.2]
+    assert points[0].timestamp == datetime.fromtimestamp(1798531200, tz=UTC)
+    query = session.calls[0]["data"]["q"]
+    assert query.startswith('SELECT "latitude", "longitude" FROM "device_tracker.car"')
+    assert "time >= '2026-12-01T00:00:00Z'" in query
+    assert "time < '2026-12-31T00:00:00Z'" in query
+    assert "ORDER BY time ASC" in query
+
+
 def test_influxql_quoting() -> None:
     assert quote_identifier('weird"name\\') == '"weird\\"name\\\\"'
     assert quote_literal("O'Brien\\") == "'O\\'Brien\\\\'"

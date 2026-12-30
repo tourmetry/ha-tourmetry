@@ -30,8 +30,17 @@ from .const import (
     VERSION,
 )
 from .influx import InfluxDB1Client
+from .manager import TourmetryManager
 from .models import InfluxConfig, InvalidInfluxUrl
-from .views import TourmetryVehiclePreviewView, TourmetryVehiclesView
+from .views import (
+    TourmetryJourneyDetailView,
+    TourmetryJourneyMergeView,
+    TourmetryJourneySplitView,
+    TourmetryJourneysView,
+    TourmetrySyncView,
+    TourmetryVehiclePreviewView,
+    TourmetryVehiclesView,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,6 +52,7 @@ class TourmetryRuntimeData:
     """Runtime data for a TourMetry config entry."""
 
     client: InfluxDB1Client
+    manager: TourmetryManager
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -55,12 +65,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             "entry and add TourMetry again."
         ) from err
 
-    entry.runtime_data = TourmetryRuntimeData(
-        client=InfluxDB1Client(
-            config,
-            async_get_clientsession(hass, verify_ssl=config.verify_ssl),
-        )
+    client = InfluxDB1Client(
+        config,
+        async_get_clientsession(hass, verify_ssl=config.verify_ssl),
     )
+    manager = TourmetryManager(hass, entry.entry_id, client)
+    await manager.async_load()
+    entry.runtime_data = TourmetryRuntimeData(client=client, manager=manager)
 
     runtime: dict[str, bool] = hass.data.setdefault(DOMAIN, {})
 
@@ -79,8 +90,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         runtime[DATA_STATIC_REGISTERED] = True
 
     if not runtime.get(DATA_VIEW_REGISTERED):
-        hass.http.register_view(TourmetryVehiclesView())
-        hass.http.register_view(TourmetryVehiclePreviewView())
+        for view in (
+            TourmetryVehiclesView(),
+            TourmetryVehiclePreviewView(),
+            TourmetryJourneysView(),
+            TourmetryJourneyDetailView(),
+            TourmetrySyncView(),
+            TourmetryJourneyMergeView(),
+            TourmetryJourneySplitView(),
+        ):
+            hass.http.register_view(view)
         runtime[DATA_VIEW_REGISTERED] = True
 
     if not runtime.get(DATA_PANEL_REGISTERED):
