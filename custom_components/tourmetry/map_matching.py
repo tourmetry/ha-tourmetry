@@ -26,6 +26,8 @@ from .const import (
     DEFAULT_MATCHING_TRIGGER,
     DEFAULT_MATCHING_VERIFY_SSL,
     MATCHING_ALGORITHM_VERSION,
+    MATCHING_ENDPOINT_DRIFT_RATIO,
+    MATCHING_MAX_ENDPOINT_DRIFT_CAP_M,
     MATCHING_MAX_ENDPOINT_DRIFT_M,
     MATCHING_MAX_GEOMETRY_DISTANCE_RATIO,
     MATCHING_MAX_POINTS,
@@ -49,10 +51,18 @@ class InvalidMatchingUrl(ValueError):
 class MapMatchingError(Exception):
     """A safe, categorized map matching failure."""
 
-    def __init__(self, code: str, message: str, *, fatal: bool = False) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        fatal: bool = False,
+        details: dict[str, Any] | None = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.fatal = fatal
+        self.details = details or {}
 
 
 def normalize_matching_url(raw_url: str) -> str:
@@ -354,29 +364,60 @@ def _parse_valhalla_shape(shape: Any) -> list[tuple[float, float]]:
     return []
 
 
+def endpoint_drift_tolerance_m(distance_m: float) -> float:
+    """Return the allowed endpoint drift for a matched route length."""
+    return min(
+        MATCHING_MAX_ENDPOINT_DRIFT_CAP_M,
+        max(
+            MATCHING_MAX_ENDPOINT_DRIFT_M,
+            MATCHING_ENDPOINT_DRIFT_RATIO * distance_m,
+        ),
+    )
+
+
 def _validate_match_result(
     result: MatchResult, raw_points: Sequence[tuple[float, float]]
 ) -> None:
-    if len(result.geometry) < 2:
+    geometry_points = len(result.geometry)
+    raw_point_count = len(raw_points)
+    base_details: dict[str, Any] = {
+        "geometry_points": geometry_points,
+        "raw_points": raw_point_count,
+    }
+    if geometry_points < 2:
         raise MapMatchingError(
             "implausible_result",
             "Matched geometry has fewer than two points",
+            details={**base_details, "check": "geometry_too_short"},
         )
     for latitude, longitude in result.geometry:
         if not _valid_coordinate(latitude, longitude):
             raise MapMatchingError(
                 "implausible_result",
                 "Matched geometry contains invalid coordinates",
+                details={**base_details, "check": "invalid_coordinate"},
             )
 
     distance_m = result.distance_m
+    raw_distance = _path_distance_m(raw_points) if raw_point_count >= 2 else 0.0
+    geometry_distance = _path_distance_m(result.geometry)
+    base_details.update(
+        {
+            "raw_distance_m": round(raw_distance, 1),
+            "matched_distance_m": (
+                round(distance_m, 1) if math.isfinite(distance_m) else None
+            ),
+            "geometry_distance_m": round(geometry_distance, 1),
+        }
+    )
+
     if not math.isfinite(distance_m) or distance_m <= 0:
         raise MapMatchingError(
             "implausible_result",
             "Matched distance is not positive",
+            details={**base_details, "check": "invalid_distance"},
         )
 
-    geometry_distance = _path_distance_m(result.geometry)
     if geometry_distance > 0 and not (
         MATCHING_MIN_GEOMETRY_DISTANCE_RATIO * distance_m
         <= geometry_distance
@@ -385,10 +426,19 @@ def _validate_match_result(
         raise MapMatchingError(
             "implausible_result",
             "Matched geometry and distance do not fit together",
+            details={
+                **base_details,
+                "check": "geometry_distance_mismatch",
+                "min_geometry_distance_m": round(
+                    MATCHING_MIN_GEOMETRY_DISTANCE_RATIO * distance_m, 1
+                ),
+                "max_geometry_distance_m": round(
+                    MATCHING_MAX_GEOMETRY_DISTANCE_RATIO * distance_m, 1
+                ),
+            },
         )
 
-    if len(raw_points) >= 2:
-        raw_distance = _path_distance_m(raw_points)
+    if raw_point_count >= 2:
         if raw_distance > 0 and not (
             MATCHING_MIN_RAW_DISTANCE_RATIO * raw_distance
             <= distance_m
@@ -397,16 +447,31 @@ def _validate_match_result(
             raise MapMatchingError(
                 "implausible_result",
                 "Matched distance is implausible compared with the raw track",
+                details={
+                    **base_details,
+                    "check": "raw_distance_mismatch",
+                    "min_matched_distance_m": round(
+                        MATCHING_MIN_RAW_DISTANCE_RATIO * raw_distance, 1
+                    ),
+                    "max_matched_distance_m": round(
+                        MATCHING_MAX_RAW_DISTANCE_RATIO * raw_distance, 1
+                    ),
+                },
             )
         start_drift = _haversine_m(raw_points[0], result.geometry[0])
         end_drift = _haversine_m(raw_points[-1], result.geometry[-1])
-        if (
-            start_drift > MATCHING_MAX_ENDPOINT_DRIFT_M
-            or end_drift > MATCHING_MAX_ENDPOINT_DRIFT_M
-        ):
+        tolerance = endpoint_drift_tolerance_m(distance_m)
+        if start_drift > tolerance or end_drift > tolerance:
             raise MapMatchingError(
                 "implausible_result",
                 "Matched route ends too far from the raw track",
+                details={
+                    **base_details,
+                    "check": "endpoint_drift",
+                    "start_drift_m": round(start_drift, 1),
+                    "end_drift_m": round(end_drift, 1),
+                    "tolerance_m": round(tolerance, 1),
+                },
             )
 
 

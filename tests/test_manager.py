@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -191,7 +192,7 @@ class FakeEntry:
         options: dict[str, Any] | None = None,
     ) -> None:
         self.subentries = subentries
-        self.options = options or {}
+        self.options = dict(options or {})
 
     def get_subentries_of_type(self, subentry_type: str) -> list[FakeSubentry]:
         assert subentry_type == SUBENTRY_TYPE_VEHICLE
@@ -1083,3 +1084,58 @@ def test_manager_matcher_passes_verify_ssl_to_home_assistant_session(
     assert captured == {"hass": hass, "verify_ssl": False}
     assert isinstance(matcher, MapMatcher)
     assert matcher.config.verify_ssl is False
+
+
+def test_match_failure_exposes_safe_details_and_logs(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    details = {
+        "check": "endpoint_drift",
+        "start_drift_m": 5.2,
+        "end_drift_m": 2446.2,
+        "tolerance_m": 2000.0,
+        "raw_distance_m": 6000.0,
+        "matched_distance_m": 6000.0,
+        "geometry_distance_m": 6000.0,
+        "raw_points": 12,
+        "geometry_points": 18,
+    }
+    hass = FakeHass(
+        [FakeSubentry(with_odometer=False)],
+        options=MATCHING_OPTIONS,
+    )
+    matcher = FakeMatcher(
+        [
+            MapMatchingError(
+                "implausible_result",
+                "Matched route ends too far from the raw track",
+                details=details,
+            )
+        ]
+    )
+    manager, _ = _manager(hass=hass, matcher_factory=lambda config: matcher)
+    asyncio.run(manager.async_load())
+    asyncio.run(manager.async_sync_vehicle("vehicle-1", days=1, now=NOW))
+    journey = _sorted_journeys(manager)[0]
+
+    with caplog.at_level(logging.WARNING, logger="custom_components.tourmetry.manager"):
+        result = asyncio.run(manager.async_match_journey(journey["id"]))
+
+    assert result["result"]["status"] == "failed"
+    leg_result = result["result"]["legs"][0]
+    assert leg_result["status"] == "failed"
+    assert leg_result["error"] == "implausible_result"
+    assert leg_result["details"] == details
+    failed_journey = result["journey"]
+    assert failed_journey["matching"]["status"] == "unmatched"
+    assert failed_journey["distance_source"] == "gps"
+    assert failed_journey["legs"][0]["matching"]["status"] == "unmatched"
+    assert "geometry" not in failed_journey["legs"][0]["matching"]
+
+    messages = " ".join(record.getMessage() for record in caplog.records)
+    assert "implausible_result" in messages
+    assert "check=endpoint_drift" in messages
+    assert "end_drift_m=2446.2" in messages
+    assert "provider=valhalla" in messages
+    assert "password" not in messages.lower()
+    assert "https://" not in messages

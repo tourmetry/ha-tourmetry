@@ -863,7 +863,19 @@ async def test_map_matching_api_options_and_secret_handling(
         new=matcher,
     ):
         matcher.side_effect = MapMatchingError(
-            "connection_failed", "offline", fatal=True
+            "implausible_result",
+            "Matched route ends too far from the raw track",
+            details={
+                "check": "endpoint_drift",
+                "start_drift_m": 4.0,
+                "end_drift_m": 2446.2,
+                "tolerance_m": 2000.0,
+                "raw_distance_m": 3335.8,
+                "matched_distance_m": 5800.0,
+                "geometry_distance_m": 5782.0,
+                "raw_points": 3,
+                "geometry_points": 4,
+            },
         )
         failed_response = await client.post(
             f"/api/tourmetry/journeys/{journey_id}/match", json={}
@@ -871,7 +883,9 @@ async def test_map_matching_api_options_and_secret_handling(
         assert failed_response.status == 200
         failed = await failed_response.json()
         assert failed["result"]["status"] == "failed"
-        assert failed["result"]["legs"][0]["error"] == "connection_failed"
+        assert failed["result"]["legs"][0]["error"] == "implausible_result"
+        assert failed["result"]["legs"][0]["details"]["check"] == "endpoint_drift"
+        assert failed["result"]["legs"][0]["details"]["end_drift_m"] == 2446.2
         assert failed["journey"]["matching"]["status"] == "unmatched"
         assert failed["journey"]["legs"][0]["matching"]["status"] == "unmatched"
         assert len(failed["journey"]["legs"][0]["track"]) == 3

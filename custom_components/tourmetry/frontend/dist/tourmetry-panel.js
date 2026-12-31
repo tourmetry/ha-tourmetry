@@ -34203,7 +34203,7 @@ var wY = "tourmetry-route", TY = "tourmetry-route-casing", EY = "tourmetry-route
 	}
 }, 
 // src/tourmetry-panel.ts
-aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.5.0", sX = 20, cX = 200, lX = 240, uX = {
+aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.5.1", sX = 20, cX = 200, lX = 240, uX = {
 	style: "openfreemap_liberty",
 	style_url: "https://tiles.openfreemap.org/styles/liberty",
 	attribution: "OpenFreeMap · © OpenMapTiles · Data from OpenStreetMap",
@@ -34336,6 +34336,16 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.5.0", sX = 20, cX = 20
 			matching_in_progress: "Für diese Fahrt läuft bereits ein Matching. Bitte kurz warten."
 		},
 		matchingErrorGeneric: "Route konnte nicht gematcht werden. Die Rohroute bleibt sichtbar.",
+		matchingLegErrorPrefix: (e) => `Etappe ${e}: `,
+		matchingImplausibleGeometryTooShort: "Die gematchte Geometrie hat zu wenige Punkte und wurde verworfen.",
+		matchingImplausibleInvalidCoordinate: "Die gematchte Geometrie enthält ungültige Koordinaten und wurde verworfen.",
+		matchingImplausibleInvalidDistance: "Die gematchte Distanz ist nicht positiv und wurde verworfen.",
+		matchingImplausibleGeometryMismatch: (e, t) => `Geometrie (${e}) und gemeldete Distanz (${t}) passen nicht zusammen.`,
+		matchingImplausibleRawMismatch: (e, t) => `Gematchte Distanz (${e}) passt nicht zur Rohdistanz (${t}).`,
+		matchingImplausibleEndpointStart: (e, t) => `Startpunkt weicht ${e} vom Roh-Track ab (erlaubt ${t}).`,
+		matchingImplausibleEndpointEnd: (e, t) => `Endpunkt weicht ${e} vom Roh-Track ab (erlaubt ${t}).`,
+		matchingImplausibleEndpointBoth: (e, t, n) => `Start- und Endpunkt weichen vom Roh-Track ab (Start ${e}, Ende ${t}; erlaubt ${n}).`,
+		matchingImplausibleUnknown: "Das Matching-Ergebnis wurde als unplausibel verworfen. Die Rohroute bleibt sichtbar.",
 		tripEstimated: "aus Füllstand × Kapazität",
 		tripMergePrevious: "Mit vorheriger Fahrt verbinden",
 		tripMergeNext: "Mit nächster Fahrt verbinden",
@@ -34487,6 +34497,16 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.5.0", sX = 20, cX = 20
 			matching_in_progress: "A match is already running for this trip. Please wait a moment."
 		},
 		matchingErrorGeneric: "Could not match the route. The raw route stays visible.",
+		matchingLegErrorPrefix: (e) => `Leg ${e}: `,
+		matchingImplausibleGeometryTooShort: "The matched geometry has too few points and was discarded.",
+		matchingImplausibleInvalidCoordinate: "The matched geometry contains invalid coordinates and was discarded.",
+		matchingImplausibleInvalidDistance: "The matched distance is not positive and was discarded.",
+		matchingImplausibleGeometryMismatch: (e, t) => `Geometry (${e}) and reported distance (${t}) do not fit together.`,
+		matchingImplausibleRawMismatch: (e, t) => `Matched distance (${e}) does not fit the raw distance (${t}).`,
+		matchingImplausibleEndpointStart: (e, t) => `Start point deviates ${e} from the raw track (allowed ${t}).`,
+		matchingImplausibleEndpointEnd: (e, t) => `End point deviates ${e} from the raw track (allowed ${t}).`,
+		matchingImplausibleEndpointBoth: (e, t, n) => `Start and end point deviate from the raw track (start ${e}, end ${t}; allowed ${n}).`,
+		matchingImplausibleUnknown: "The matching result was implausible and was discarded. The raw route stays visible.",
 		tripEstimated: "from level × capacity",
 		tripMergePrevious: "Merge with previous trip",
 		tripMergeNext: "Merge with next trip",
@@ -34650,6 +34670,43 @@ var vX = he`
 	}
 	_matchErrorText(e) {
 		return e ? this.copy.matchingErrors[e] ?? this.copy.matchingErrorGeneric : this.copy.matchingErrorGeneric;
+	}
+	_asNumber(e) {
+		return typeof e == "number" && Number.isFinite(e) ? e : null;
+	}
+	_distanceDetail(e) {
+		let t = this._asNumber(e);
+		return t === null ? null : this._formatDistance(t);
+	}
+	_implausibleDetailText(e) {
+		let t = this.copy, n = typeof e.check == "string" ? e.check : "";
+		if (n === "geometry_too_short") return t.matchingImplausibleGeometryTooShort;
+		if (n === "invalid_coordinate") return t.matchingImplausibleInvalidCoordinate;
+		if (n === "invalid_distance") return t.matchingImplausibleInvalidDistance;
+		if (n === "geometry_distance_mismatch") {
+			let n = this._distanceDetail(e.geometry_distance_m), r = this._distanceDetail(e.matched_distance_m);
+			if (n !== null && r !== null) return t.matchingImplausibleGeometryMismatch(n, r);
+		}
+		if (n === "raw_distance_mismatch") {
+			let n = this._distanceDetail(e.matched_distance_m), r = this._distanceDetail(e.raw_distance_m);
+			if (n !== null && r !== null) return t.matchingImplausibleRawMismatch(n, r);
+		}
+		if (n === "endpoint_drift") {
+			let n = this._asNumber(e.start_drift_m), r = this._asNumber(e.end_drift_m), i = this._asNumber(e.tolerance_m);
+			if (n !== null && r !== null && i !== null) {
+				let e = this._formatDistance(n), a = this._formatDistance(r), o = this._formatDistance(i), s = n > i, c = r > i;
+				return s && c ? t.matchingImplausibleEndpointBoth(e, a, o) : c ? t.matchingImplausibleEndpointEnd(a, o) : t.matchingImplausibleEndpointStart(e, o);
+			}
+		}
+		return t.matchingImplausibleUnknown;
+	}
+	_matchLegErrorText(e, t) {
+		let n = e.error ?? "generic", r = this.copy.matchingLegErrorPrefix(t + 1);
+		if (n === "implausible_result") {
+			let t = e.details && typeof e.details == "object" ? e.details : {};
+			return `${r}${this._implausibleDetailText(t)}`;
+		}
+		return `${r}${this._matchErrorText(n)}`;
 	}
 	_handleKeydown = (e) => {
 		e.key === "Escape" && this._mapExpanded === !0 && this._exitMapFullscreen();
@@ -36429,13 +36486,13 @@ var vX = he`
 			let t = await r.call(this.hass, "POST", `tourmetry/journeys/${encodeURIComponent(e)}/match`, { force: i });
 			if (this._selectedJourneyId !== e) return;
 			if (t?.error) {
-				this._journeyMatchingErrors = [t.error];
+				this._journeyMatchingErrors = [this._matchErrorText(t.error)];
 				return;
 			}
-			let a = [...new Set((t?.result?.legs ?? []).map((e) => e.error).filter((e) => !!e))];
+			let a = [...new Set((t?.result?.legs ?? []).map((e, t) => e.error ? this._matchLegErrorText(e, t) : null).filter((e) => !!e))];
 			this._journeyMatchingErrors = a, t?.journey && (this._journeyDetail = t.journey, this._mapJourney = t.journey, n && await this._refreshJourneys(n));
 		} catch {
-			this._selectedJourneyId === e && (this._journeyMatchingErrors = ["generic"]);
+			this._selectedJourneyId === e && (this._journeyMatchingErrors = [this._matchErrorText("generic")]);
 		} finally {
 			this._journeyMatchingRunning = !1;
 		}
@@ -36758,7 +36815,7 @@ var vX = he`
               </div>
               ${m.length > 0 ? A`
                     <ul class="matching-errors">
-                      ${m.map((e) => A`<li>${this._matchErrorText(e)}</li>`)}
+                      ${m.map((e) => A`<li>${e}</li>`)}
                     </ul>
                   ` : j}
             ` : j}

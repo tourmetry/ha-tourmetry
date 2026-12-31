@@ -30,6 +30,7 @@ from custom_components.tourmetry.map_matching import (
     _validate_match_result,
     decode_polyline,
     downsample_points,
+    endpoint_drift_tolerance_m,
     matching_config_signature,
     normalize_matching_url,
     resolve_matching_settings,
@@ -390,3 +391,77 @@ def test_plausibility_validation() -> None:
             raw,
         )
     assert geometry_ratio.value.code == "implausible_result"
+
+
+def test_endpoint_drift_tolerance_scales_with_route_length() -> None:
+    assert endpoint_drift_tolerance_m(6000.0) == 2000.0
+    assert endpoint_drift_tolerance_m(164000.0) == pytest.approx(4100.0)
+    assert endpoint_drift_tolerance_m(196000.0) == pytest.approx(4900.0)
+    assert endpoint_drift_tolerance_m(400000.0) == 5000.0
+
+
+def test_long_route_accepts_stale_endpoint_jump_within_scaled_tolerance() -> None:
+    raw = [(50.0, 9.0), (51.0, 9.0)]
+    # Raw end jumps about 2.45 km north of the road-matched endpoint, as happens
+    # when a tracker reports a stale position and then updates at the stop.
+    result = MatchResult(
+        geometry=((50.0, 9.0), (51.022, 9.0)),
+        distance_m=114000.0,
+        provider="valhalla",
+    )
+
+    _validate_match_result(result, raw)
+
+
+def test_short_route_rejects_endpoint_jump_with_details() -> None:
+    raw = [(50.0, 9.0), (50.03, 9.0)]
+    result = MatchResult(
+        geometry=((50.0, 9.0), (50.03, 9.0), (50.052, 9.0)),
+        distance_m=5800.0,
+        provider="valhalla",
+    )
+
+    with pytest.raises(MapMatchingError) as err:
+        _validate_match_result(result, raw)
+
+    assert err.value.code == "implausible_result"
+    assert err.value.details["check"] == "endpoint_drift"
+    assert err.value.details["tolerance_m"] == 2000.0
+    assert err.value.details["end_drift_m"] == pytest.approx(2446.0, abs=2.0)
+    assert err.value.details["raw_distance_m"] == pytest.approx(3336.0, abs=2.0)
+    assert err.value.details["matched_distance_m"] == 5800.0
+    assert err.value.details["raw_points"] == 2
+    assert err.value.details["geometry_points"] == 3
+    serialized = str(err.value.details)
+    assert "password" not in serialized.lower()
+    assert "http" not in serialized.lower()
+
+
+def test_implausible_details_name_distance_mismatches() -> None:
+    raw = [(50.0, 9.0), (50.01, 9.0)]
+    with pytest.raises(MapMatchingError) as geometry_error:
+        _validate_match_result(
+            MatchResult(
+                geometry=((50.0, 9.0), (50.01, 9.0)),
+                distance_m=8000,
+                provider="valhalla",
+            ),
+            raw,
+        )
+    assert geometry_error.value.details["check"] == "geometry_distance_mismatch"
+    assert geometry_error.value.details["matched_distance_m"] == 8000.0
+    assert geometry_error.value.details["geometry_distance_m"] < 1200.0
+
+    raw = [(50.0, 9.0), (50.01, 9.0)]
+    with pytest.raises(MapMatchingError) as raw_error:
+        _validate_match_result(
+            MatchResult(
+                geometry=((50.0, 9.0), (50.045, 9.0)),
+                distance_m=5000,
+                provider="valhalla",
+            ),
+            raw,
+        )
+    assert raw_error.value.details["check"] == "raw_distance_mismatch"
+    assert raw_error.value.details["matched_distance_m"] == 5000.0
+    assert raw_error.value.details["raw_distance_m"] < 1200.0

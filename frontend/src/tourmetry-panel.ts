@@ -229,6 +229,7 @@ interface MatchLegResult {
   leg_id?: string;
   status?: string;
   error?: string | null;
+  details?: Record<string, unknown> | null;
 }
 
 interface MatchResponse {
@@ -323,6 +324,23 @@ interface Copy {
   matchingRematchButton: string;
   matchingErrors: Record<string, string>;
   matchingErrorGeneric: string;
+  matchingLegErrorPrefix: (index: number) => string;
+  matchingImplausibleGeometryTooShort: string;
+  matchingImplausibleInvalidCoordinate: string;
+  matchingImplausibleInvalidDistance: string;
+  matchingImplausibleGeometryMismatch: (
+    geometry: string,
+    matched: string,
+  ) => string;
+  matchingImplausibleRawMismatch: (matched: string, raw: string) => string;
+  matchingImplausibleEndpointStart: (drift: string, tolerance: string) => string;
+  matchingImplausibleEndpointEnd: (drift: string, tolerance: string) => string;
+  matchingImplausibleEndpointBoth: (
+    start: string,
+    end: string,
+    tolerance: string,
+  ) => string;
+  matchingImplausibleUnknown: string;
   tripEstimated: string;
   tripMergePrevious: string;
   tripMergeNext: string;
@@ -354,7 +372,7 @@ interface Copy {
 }
 
 const REPOSITORY_URL = "https://github.com/tourmetry/ha-tourmetry";
-const DEFAULT_VERSION = "0.5.0";
+const DEFAULT_VERSION = "0.5.1";
 const JOURNEY_PAGE_SIZE = 20;
 const JOURNEY_MAX_PAGE_SIZE = 200;
 const STOP_NOTABLE_MIN_DURATION_S = 240;
@@ -512,6 +530,25 @@ const COPY: Record<Language, Copy> = {
     },
     matchingErrorGeneric:
       "Route konnte nicht gematcht werden. Die Rohroute bleibt sichtbar.",
+    matchingLegErrorPrefix: (index) => `Etappe ${index}: `,
+    matchingImplausibleGeometryTooShort:
+      "Die gematchte Geometrie hat zu wenige Punkte und wurde verworfen.",
+    matchingImplausibleInvalidCoordinate:
+      "Die gematchte Geometrie enthält ungültige Koordinaten und wurde verworfen.",
+    matchingImplausibleInvalidDistance:
+      "Die gematchte Distanz ist nicht positiv und wurde verworfen.",
+    matchingImplausibleGeometryMismatch: (geometry, matched) =>
+      `Geometrie (${geometry}) und gemeldete Distanz (${matched}) passen nicht zusammen.`,
+    matchingImplausibleRawMismatch: (matched, raw) =>
+      `Gematchte Distanz (${matched}) passt nicht zur Rohdistanz (${raw}).`,
+    matchingImplausibleEndpointStart: (drift, tolerance) =>
+      `Startpunkt weicht ${drift} vom Roh-Track ab (erlaubt ${tolerance}).`,
+    matchingImplausibleEndpointEnd: (drift, tolerance) =>
+      `Endpunkt weicht ${drift} vom Roh-Track ab (erlaubt ${tolerance}).`,
+    matchingImplausibleEndpointBoth: (start, end, tolerance) =>
+      `Start- und Endpunkt weichen vom Roh-Track ab (Start ${start}, Ende ${end}; erlaubt ${tolerance}).`,
+    matchingImplausibleUnknown:
+      "Das Matching-Ergebnis wurde als unplausibel verworfen. Die Rohroute bleibt sichtbar.",
     tripEstimated: "aus Füllstand × Kapazität",
     tripMergePrevious: "Mit vorheriger Fahrt verbinden",
     tripMergeNext: "Mit nächster Fahrt verbinden",
@@ -687,6 +724,25 @@ const COPY: Record<Language, Copy> = {
     },
     matchingErrorGeneric:
       "Could not match the route. The raw route stays visible.",
+    matchingLegErrorPrefix: (index) => `Leg ${index}: `,
+    matchingImplausibleGeometryTooShort:
+      "The matched geometry has too few points and was discarded.",
+    matchingImplausibleInvalidCoordinate:
+      "The matched geometry contains invalid coordinates and was discarded.",
+    matchingImplausibleInvalidDistance:
+      "The matched distance is not positive and was discarded.",
+    matchingImplausibleGeometryMismatch: (geometry, matched) =>
+      `Geometry (${geometry}) and reported distance (${matched}) do not fit together.`,
+    matchingImplausibleRawMismatch: (matched, raw) =>
+      `Matched distance (${matched}) does not fit the raw distance (${raw}).`,
+    matchingImplausibleEndpointStart: (drift, tolerance) =>
+      `Start point deviates ${drift} from the raw track (allowed ${tolerance}).`,
+    matchingImplausibleEndpointEnd: (drift, tolerance) =>
+      `End point deviates ${drift} from the raw track (allowed ${tolerance}).`,
+    matchingImplausibleEndpointBoth: (start, end, tolerance) =>
+      `Start and end point deviate from the raw track (start ${start}, end ${end}; allowed ${tolerance}).`,
+    matchingImplausibleUnknown:
+      "The matching result was implausible and was discarded. The raw route stays visible.",
     tripEstimated: "from level × capacity",
     tripMergePrevious: "Merge with previous trip",
     tripMergeNext: "Merge with next trip",
@@ -922,6 +978,78 @@ export class TourmetryPanel extends LitElement {
       return this.copy.matchingErrorGeneric;
     }
     return this.copy.matchingErrors[code] ?? this.copy.matchingErrorGeneric;
+  }
+
+  private _asNumber(value: unknown): number | null {
+    return typeof value === "number" && Number.isFinite(value) ? value : null;
+  }
+
+  private _distanceDetail(value: unknown): string | null {
+    const number = this._asNumber(value);
+    return number === null ? null : this._formatDistance(number);
+  }
+
+  private _implausibleDetailText(details: Record<string, unknown>): string {
+    const copy = this.copy;
+    const check = typeof details.check === "string" ? details.check : "";
+    if (check === "geometry_too_short") {
+      return copy.matchingImplausibleGeometryTooShort;
+    }
+    if (check === "invalid_coordinate") {
+      return copy.matchingImplausibleInvalidCoordinate;
+    }
+    if (check === "invalid_distance") {
+      return copy.matchingImplausibleInvalidDistance;
+    }
+    if (check === "geometry_distance_mismatch") {
+      const geometry = this._distanceDetail(details.geometry_distance_m);
+      const matched = this._distanceDetail(details.matched_distance_m);
+      if (geometry !== null && matched !== null) {
+        return copy.matchingImplausibleGeometryMismatch(geometry, matched);
+      }
+    }
+    if (check === "raw_distance_mismatch") {
+      const matched = this._distanceDetail(details.matched_distance_m);
+      const raw = this._distanceDetail(details.raw_distance_m);
+      if (matched !== null && raw !== null) {
+        return copy.matchingImplausibleRawMismatch(matched, raw);
+      }
+    }
+    if (check === "endpoint_drift") {
+      const start = this._asNumber(details.start_drift_m);
+      const end = this._asNumber(details.end_drift_m);
+      const tolerance = this._asNumber(details.tolerance_m);
+      if (start !== null && end !== null && tolerance !== null) {
+        const startText = this._formatDistance(start);
+        const endText = this._formatDistance(end);
+        const toleranceText = this._formatDistance(tolerance);
+        const startOff = start > tolerance;
+        const endOff = end > tolerance;
+        if (startOff && endOff) {
+          return copy.matchingImplausibleEndpointBoth(
+            startText,
+            endText,
+            toleranceText,
+          );
+        }
+        if (endOff) {
+          return copy.matchingImplausibleEndpointEnd(endText, toleranceText);
+        }
+        return copy.matchingImplausibleEndpointStart(startText, toleranceText);
+      }
+    }
+    return copy.matchingImplausibleUnknown;
+  }
+
+  private _matchLegErrorText(leg: MatchLegResult, index: number): string {
+    const code = leg.error ?? "generic";
+    const prefix = this.copy.matchingLegErrorPrefix(index + 1);
+    if (code === "implausible_result") {
+      const details =
+        leg.details && typeof leg.details === "object" ? leg.details : {};
+      return `${prefix}${this._implausibleDetailText(details)}`;
+    }
+    return `${prefix}${this._matchErrorText(code)}`;
   }
 
   private readonly _handleKeydown = (event: KeyboardEvent): void => {
@@ -3142,14 +3270,16 @@ export class TourmetryPanel extends LitElement {
         return;
       }
       if (response?.error) {
-        this._journeyMatchingErrors = [response.error];
+        this._journeyMatchingErrors = [this._matchErrorText(response.error)];
         return;
       }
       const errors = [
         ...new Set(
           (response?.result?.legs ?? [])
-            .map((leg) => leg.error)
-            .filter((error): error is string => Boolean(error)),
+            .map((leg, index) =>
+              leg.error ? this._matchLegErrorText(leg, index) : null,
+            )
+            .filter((message): message is string => Boolean(message)),
         ),
       ];
       this._journeyMatchingErrors = errors;
@@ -3162,7 +3292,7 @@ export class TourmetryPanel extends LitElement {
       }
     } catch {
       if (this._selectedJourneyId === journeyId) {
-        this._journeyMatchingErrors = ["generic"];
+        this._journeyMatchingErrors = [this._matchErrorText("generic")];
       }
     } finally {
       this._journeyMatchingRunning = false;
@@ -3880,7 +4010,7 @@ export class TourmetryPanel extends LitElement {
                 ? html`
                     <ul class="matching-errors">
                       ${matchingErrors.map(
-                        (code) => html`<li>${this._matchErrorText(code)}</li>`,
+                        (message) => html`<li>${message}</li>`,
                       )}
                     </ul>
                   `

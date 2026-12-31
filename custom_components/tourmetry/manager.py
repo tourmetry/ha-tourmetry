@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -52,6 +53,8 @@ from .trip_engine import (
     detect_stop_episodes,
     split_detected_leg,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class TourmetryManagerError(Exception):
@@ -633,8 +636,25 @@ class TourmetryManager:
                         {"leg_id": leg_id, "status": "matched", "error": None}
                     )
                 except MapMatchingError as err:
-                    results.append(
-                        {"leg_id": leg_id, "status": "failed", "error": err.code}
+                    failure: dict[str, Any] = {
+                        "leg_id": leg_id,
+                        "status": "failed",
+                        "error": err.code,
+                    }
+                    if err.details:
+                        failure["details"] = err.details
+                    results.append(failure)
+                    safe_details = " ".join(
+                        f"{key}={value}"
+                        for key, value in sorted(err.details.items())
+                        if value is None or isinstance(value, (str, int, float, bool))
+                    )
+                    _LOGGER.warning(
+                        "Map matching failed for leg %s (%s, provider=%s): %s",
+                        leg_id,
+                        err.code,
+                        config.provider,
+                        safe_details or str(err),
                     )
                     if err.fatal:
                         fatal_error = err.code

@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-31
+
+### Fixed
+
+- Endpoint drift plausibility check now scales with long trip lengths (2 km base tolerance, 2.5 % of matched distance, capped at 5 km) so stale tracker endpoints and GPS jumps no longer reject valid long-distance matches
+
+### Added
+
+- Detailed, privacy-safe map matching failure diagnostics (failed check plus raw/matched/geometry distances and endpoint drift values, without coordinates, URLs or credentials) in the API and panel, shown per leg for merged journeys
+- Warning log entry for failed map matching requests with the same non-sensitive metrics
+
 ## [0.5.0] - 2026-12-31
 
 ### Added
