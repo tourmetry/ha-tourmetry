@@ -15,6 +15,18 @@ EXPECTED_SUBENTRY_KEYS = (
     "component.tourmetry.config_subentries.vehicle.step.entities.data_description.tracker_entity_id",
 )
 
+EXPECTED_OPTIONS_KEYS = (
+    "component.tourmetry.options.step.init.menu_options.map",
+    "component.tourmetry.options.step.init.menu_options.matching",
+    "component.tourmetry.options.step.matching.data.matching_enabled",
+    "component.tourmetry.options.step.matching.data.matching_url",
+    "component.tourmetry.options.step.matching.data.matching_username",
+    "component.tourmetry.options.step.matching.data.matching_password",
+    "component.tourmetry.options.step.matching.data.matching_verify_ssl",
+    "component.tourmetry.options.step.matching.data.matching_trigger",
+    "component.tourmetry.options.error.invalid_matching_url",
+)
+
 
 async def test_german_flow_translations_are_loaded(
     hass: HomeAssistant,
@@ -40,3 +52,15 @@ async def test_german_flow_translations_are_loaded(
     assert subentry_translations[
         "component.tourmetry.config_subentries.vehicle.step.entities.data_description.tracker_entity_id"
     ].startswith("Pflichtfeld")
+
+    options_translations = await async_get_translations(
+        hass, "de", "options", integrations={DOMAIN}
+    )
+    for key in EXPECTED_OPTIONS_KEYS:
+        assert options_translations.get(key), f"Missing translation: {key}"
+    assert (
+        options_translations[
+            "component.tourmetry.options.step.init.menu_options.matching"
+        ]
+        == "Map Matching"
+    )

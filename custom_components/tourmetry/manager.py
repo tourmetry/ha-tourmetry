@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 
 from .const import (
@@ -14,6 +16,7 @@ from .const import (
     DEFAULT_JOURNEY_PAGE_SIZE,
     DEFAULT_SYNC_DAYS,
     DOMAIN,
+    MATCHING_ALGORITHM_VERSION,
     MAX_JOURNEY_PAGE_SIZE,
     MAX_SYNC_DAYS,
     ROLE_BATTERY_LEVEL,
@@ -27,12 +30,21 @@ from .const import (
     SUBENTRY_TYPE_VEHICLE,
 )
 from .influx import InfluxDB1Client
+from .map_matching import (
+    MapMatcher,
+    MapMatchingError,
+    MatchingConfig,
+    MatchResult,
+    matching_config_signature,
+    track_fingerprint,
+)
 from .models import PreviewPoint, VehicleConfig
 from .trip_engine import (
     DetectedLeg,
     TimedValue,
     TrackPoint,
     apply_leg_splits,
+    apply_matched_distance,
     build_leg,
     build_stop,
     compact_track,
@@ -56,6 +68,18 @@ class JourneyNotFoundError(TourmetryManagerError):
 
 class JourneyOperationError(TourmetryManagerError):
     """Raised when a journey operation is not allowed."""
+
+
+class MatchingDisabledError(JourneyOperationError):
+    """Raised when map matching is disabled in the options."""
+
+
+class MatchingNotConfiguredError(JourneyOperationError):
+    """Raised when map matching has no usable provider configuration."""
+
+
+class MatchingInProgressError(JourneyOperationError):
+    """Raised when a match request for the same journey is already running."""
 
 
 def _parse_timestamp(value: Any) -> datetime:
@@ -111,16 +135,19 @@ class TourmetryManager:
         client: InfluxDB1Client,
         *,
         store: Store[dict[str, Any]] | None = None,
+        matcher_factory: Callable[[MatchingConfig], Any] | None = None,
     ) -> None:
         self.hass = hass
         self.entry_id = entry_id
         self.client = client
         self._store = store or Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry_id}")
+        self._matcher_factory = matcher_factory
         self._data: dict[str, Any] = {
             "version": STORAGE_VERSION,
             "vehicles": {},
         }
         self._lock = asyncio.Lock()
+        self._matching_inflight: set[str] = set()
 
     async def async_load(self) -> None:
         """Load stored trips from Home Assistant storage."""
@@ -174,6 +201,7 @@ class TourmetryManager:
             "journeys": [],
             "stops": {},
             "manual_splits": [],
+            "matching": {},
         }
 
     def _vehicle_state(self, vehicle_id: str) -> dict[str, Any] | None:
@@ -188,6 +216,8 @@ class TourmetryManager:
             state["stops"] = {}
         if not isinstance(state.get("manual_splits"), list):
             state["manual_splits"] = []
+        if not isinstance(state.get("matching"), dict):
+            state["matching"] = {}
         return state
 
     async def _async_fetch_role(
@@ -328,6 +358,345 @@ class TourmetryManager:
         groups.sort(key=lambda group: legs[group["leg_ids"][0]]["start"])
         return groups
 
+    @staticmethod
+    def _reconcile_matches(
+        old_matches: Any,
+        legs: dict[str, dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Keep cached matches only while their leg track is unchanged."""
+        if not isinstance(old_matches, dict):
+            return {}
+        result: dict[str, Any] = {}
+        for leg_id, match in old_matches.items():
+            leg = legs.get(leg_id)
+            if not isinstance(leg, dict) or not isinstance(match, dict):
+                continue
+            if match.get("track_fingerprint") != track_fingerprint(
+                leg.get("track", [])
+            ):
+                continue
+            result[leg_id] = match
+        return result
+
+    def _matching_config(self) -> MatchingConfig:
+        entry = self._get_entry()
+        options = getattr(entry, "options", None) if entry is not None else None
+        return MatchingConfig.from_options(
+            options if isinstance(options, Mapping) else {}
+        )
+
+    def _matcher(self, config: MatchingConfig) -> Any:
+        if self._matcher_factory is not None:
+            return self._matcher_factory(config)
+        session = async_get_clientsession(self.hass, verify_ssl=config.verify_ssl)
+        return MapMatcher(config, session)
+
+    @staticmethod
+    def _stored_match_is_valid(
+        match: Any,
+        fingerprint: str,
+        signature: str,
+    ) -> bool:
+        if not isinstance(match, dict):
+            return False
+        if match.get("track_fingerprint") != fingerprint:
+            return False
+        if match.get("config_signature") != signature:
+            return False
+        geometry = match.get("geometry")
+        if not isinstance(geometry, list) or len(geometry) < 2:
+            return False
+        for point in geometry:
+            if (
+                not isinstance(point, (list, tuple))
+                or len(point) < 2
+                or not _is_number(point[0])
+                or not _is_number(point[1])
+            ):
+                return False
+        distance = match.get("distance_m")
+        return _is_number(distance) and float(distance) > 0
+
+    def _leg_match_status(
+        self,
+        leg: dict[str, Any],
+        match: Any,
+        config: MatchingConfig,
+        signature: str,
+    ) -> tuple[str, dict[str, Any] | None]:
+        if not config.enabled:
+            return "disabled", None
+        if not config.configured:
+            return "unconfigured", None
+        if not isinstance(match, dict):
+            return "unmatched", None
+        fingerprint = track_fingerprint(leg.get("track", []))
+        if self._stored_match_is_valid(match, fingerprint, signature):
+            return "matched", match
+        return "stale", None
+
+    def _apply_matching_to_leg(
+        self,
+        leg: dict[str, Any],
+        match: Any,
+        config: MatchingConfig,
+        signature: str,
+        *,
+        include_geometry: bool,
+    ) -> dict[str, Any]:
+        status, valid_match = self._leg_match_status(leg, match, config, signature)
+        result = dict(leg)
+        if valid_match is not None:
+            used_for_distance = False
+            if result.get("distance_source") != "odometer":
+                result = apply_matched_distance(
+                    result, float(valid_match["distance_m"])
+                )
+                used_for_distance = result.get("distance_source") == "matched"
+            matching_info: dict[str, Any] = {
+                "status": "matched",
+                "provider": valid_match.get("provider") or config.provider,
+                "matched_at": valid_match.get("matched_at"),
+                "distance_m": valid_match.get("distance_m"),
+                "used_for_distance": used_for_distance,
+            }
+            if include_geometry:
+                matching_info["geometry"] = [
+                    [float(point[0]), float(point[1])]
+                    for point in valid_match["geometry"]
+                ]
+        else:
+            matching_info = {
+                "status": status,
+                "provider": config.provider,
+            }
+            if isinstance(match, dict):
+                if match.get("provider"):
+                    matching_info["provider"] = match["provider"]
+                if match.get("matched_at"):
+                    matching_info["matched_at"] = match["matched_at"]
+        result["matching"] = matching_info
+        return result
+
+    @staticmethod
+    def _matching_summary(
+        config: MatchingConfig,
+        legs: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        statuses = [
+            leg.get("matching", {}).get("status")
+            for leg in legs
+            if isinstance(leg.get("matching"), dict)
+        ]
+        total = len(legs)
+        matched = sum(1 for status in statuses if status == "matched")
+        if not config.enabled:
+            overall = "disabled"
+        elif not config.configured:
+            overall = "unconfigured"
+        elif total > 0 and matched == total:
+            overall = "matched"
+        elif matched > 0:
+            overall = "partial"
+        elif any(status == "stale" for status in statuses):
+            overall = "stale"
+        else:
+            overall = "unmatched"
+        return {
+            "status": overall,
+            "enabled": config.enabled,
+            "configured": config.configured,
+            "provider": config.provider,
+            "trigger": config.trigger,
+            "legs_total": total,
+            "legs_matched": matched,
+            "needs_match": config.active and matched < total,
+            "all_matched": config.active and total > 0 and matched == total,
+        }
+
+    @staticmethod
+    def _track_latlon_points(track: Any) -> list[tuple[float, float]]:
+        points: list[tuple[float, float]] = []
+        if not isinstance(track, list):
+            return points
+        for raw in track:
+            if not isinstance(raw, (list, tuple)) or len(raw) < 3:
+                continue
+            try:
+                points.append((float(raw[1]), float(raw[2])))
+            except (TypeError, ValueError):
+                continue
+        return points
+
+    async def async_match_journey(
+        self,
+        journey_id: str,
+        *,
+        force: bool = False,
+    ) -> dict[str, Any]:
+        """Map-match the legs of one journey and cache valid results per leg."""
+        if journey_id in self._matching_inflight:
+            raise MatchingInProgressError("matching_in_progress")
+        self._matching_inflight.add(journey_id)
+        try:
+            async with self._lock:
+                vehicle, state, index = self._locate_journey(journey_id)
+                config = self._matching_config()
+                if not config.enabled:
+                    raise MatchingDisabledError("matching_disabled")
+                if not config.configured:
+                    raise MatchingNotConfiguredError("matching_not_configured")
+
+                group = state["journeys"][index]
+                legs_map = state["legs"]
+                matches_map = state.get("matching", {})
+                if not isinstance(matches_map, dict):
+                    matches_map = {}
+                signature = matching_config_signature(config)
+                leg_ids = sorted(
+                    dict.fromkeys(group.get("leg_ids", [])),
+                    key=lambda leg_id: (
+                        legs_map[leg_id]["start"] if leg_id in legs_map else ""
+                    ),
+                )
+
+                planned: list[dict[str, Any]] = []
+                for leg_id in leg_ids:
+                    leg = legs_map.get(leg_id)
+                    if not isinstance(leg, dict):
+                        continue
+                    track = leg.get("track", [])
+                    fingerprint = track_fingerprint(track)
+                    existing = matches_map.get(leg_id)
+                    if not force and self._stored_match_is_valid(
+                        existing, fingerprint, signature
+                    ):
+                        planned.append(
+                            {
+                                "mode": "cached",
+                                "leg_id": leg_id,
+                                "fingerprint": fingerprint,
+                            }
+                        )
+                    else:
+                        planned.append(
+                            {
+                                "mode": "pending",
+                                "leg_id": leg_id,
+                                "fingerprint": fingerprint,
+                                "points": self._track_latlon_points(track),
+                            }
+                        )
+                vehicle_id = vehicle.vehicle_id
+
+            matcher = self._matcher(config)
+            results: list[dict[str, Any]] = []
+            updates: dict[str, dict[str, Any]] = {}
+            fatal_error: str | None = None
+            for item in planned:
+                leg_id = item["leg_id"]
+                if item["mode"] == "cached":
+                    results.append(
+                        {"leg_id": leg_id, "status": "cached", "error": None}
+                    )
+                    continue
+                if fatal_error is not None:
+                    results.append(
+                        {
+                            "leg_id": leg_id,
+                            "status": "failed",
+                            "error": fatal_error,
+                        }
+                    )
+                    continue
+                try:
+                    match: MatchResult = await matcher.async_match(item["points"])
+                    geometry = [
+                        [float(point[0]), float(point[1])] for point in match.geometry
+                    ]
+                    distance_m = round(float(match.distance_m), 1)
+                    if len(geometry) < 2 or distance_m <= 0:
+                        raise MapMatchingError(
+                            "invalid_response",
+                            "Map matching provider returned an empty result",
+                        )
+                    updates[leg_id] = {
+                        "provider": config.provider,
+                        "config_signature": signature,
+                        "track_fingerprint": item["fingerprint"],
+                        "matched_at": datetime.now(UTC).isoformat(),
+                        "geometry": geometry,
+                        "distance_m": distance_m,
+                        "algorithm_version": MATCHING_ALGORITHM_VERSION,
+                    }
+                    results.append(
+                        {"leg_id": leg_id, "status": "matched", "error": None}
+                    )
+                except MapMatchingError as err:
+                    results.append(
+                        {"leg_id": leg_id, "status": "failed", "error": err.code}
+                    )
+                    if err.fatal:
+                        fatal_error = err.code
+                except (TypeError, ValueError):
+                    results.append(
+                        {
+                            "leg_id": leg_id,
+                            "status": "failed",
+                            "error": "invalid_response",
+                        }
+                    )
+                    fatal_error = "invalid_response"
+
+            async with self._lock:
+                state = self._vehicle_state(vehicle_id)
+                if state is None:
+                    raise JourneyOperationError("Vehicle state not found")
+                matches = state.get("matching")
+                if not isinstance(matches, dict):
+                    matches = {}
+                    state["matching"] = matches
+                result_by_id = {item["leg_id"]: item for item in results}
+                changed = False
+                for leg_id, update in updates.items():
+                    leg = state["legs"].get(leg_id)
+                    if (
+                        not isinstance(leg, dict)
+                        or track_fingerprint(leg.get("track", []))
+                        != update["track_fingerprint"]
+                    ):
+                        result = result_by_id.get(leg_id)
+                        if result is not None:
+                            result["status"] = "stale"
+                            result["error"] = "track_changed"
+                        continue
+                    matches[leg_id] = update
+                    changed = True
+                if changed:
+                    await self.async_save()
+
+            provider_results = [item for item in results if item["status"] != "cached"]
+            has_failure = any(
+                item["status"] in ("failed", "stale") for item in provider_results
+            )
+            has_success = any(item["status"] == "matched" for item in provider_results)
+            if not provider_results:
+                status = "unchanged"
+            elif has_failure and has_success:
+                status = "partial"
+            elif has_failure:
+                status = "failed"
+            else:
+                status = "matched"
+
+            journey = self.get_journey(journey_id)
+            return {
+                "journey": journey,
+                "result": {"status": status, "legs": results},
+            }
+        finally:
+            self._matching_inflight.discard(journey_id)
+
     async def async_sync_vehicle(
         self,
         vehicle_id: str,
@@ -354,12 +723,14 @@ class TourmetryManager:
 
             legs = {leg["id"]: leg for leg in built_legs}
             journeys = self._reconcile_journeys(previous.get("journeys", []), legs)
+            matching = self._reconcile_matches(previous.get("matching", {}), legs)
             self._data["vehicles"][vehicle_id] = {
                 "last_sync": end.isoformat(),
                 "legs": legs,
                 "journeys": journeys,
                 "stops": stops,
                 "manual_splits": manual_splits,
+                "matching": matching,
             }
             await self.async_save()
 
@@ -401,6 +772,12 @@ class TourmetryManager:
         result = {
             key: value for key, value in leg.items() if include_track or key != "track"
         }
+        if not include_track and isinstance(result.get("matching"), dict):
+            result["matching"] = {
+                key: value
+                for key, value in result["matching"].items()
+                if key != "geometry"
+            }
         leg_start = _parse_timestamp(leg["start"])
         leg_end = _parse_timestamp(leg["end"])
         result["stops"] = self._stops_inside_leg(stops_map, leg_start, leg_end)
@@ -456,8 +833,9 @@ class TourmetryManager:
         stops_map: dict[str, Any],
         *,
         include_track: bool = False,
+        matches_map: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        legs = sorted(
+        raw_legs = sorted(
             (
                 legs_map[leg_id]
                 for leg_id in group.get("leg_ids", [])
@@ -465,8 +843,22 @@ class TourmetryManager:
             ),
             key=lambda leg: leg["start"],
         )
-        if not legs:
+        if not raw_legs:
             raise JourneyNotFoundError(str(group.get("id")))
+
+        config = self._matching_config()
+        signature = matching_config_signature(config)
+        matches = matches_map if isinstance(matches_map, dict) else {}
+        legs = [
+            self._apply_matching_to_leg(
+                leg,
+                matches.get(leg["id"]),
+                config,
+                signature,
+                include_geometry=include_track,
+            )
+            for leg in raw_legs
+        ]
 
         start = _parse_timestamp(legs[0]["start"])
         end = _parse_timestamp(legs[-1]["end"])
@@ -539,6 +931,7 @@ class TourmetryManager:
             "quality": quality,
             "merged": len(legs) > 1,
             "stops": stops,
+            "matching": self._matching_summary(config, legs),
             "legs": [
                 self._strip_leg(leg, stops_map, include_track=include_track)
                 for leg in legs
@@ -554,6 +947,7 @@ class TourmetryManager:
     ) -> list[dict[str, Any]]:
         legs = state.get("legs", {})
         stops_map = state.get("stops", {})
+        matches = state.get("matching", {})
         journeys: list[dict[str, Any]] = []
         for group in state.get("journeys", []):
             if not isinstance(group, dict):
@@ -566,6 +960,7 @@ class TourmetryManager:
                         legs,
                         stops_map,
                         include_track=include_track,
+                        matches_map=matches,
                     )
                 )
             except JourneyNotFoundError:
@@ -722,7 +1117,11 @@ class TourmetryManager:
             await self.async_save()
 
             return self._build_journey(
-                vehicle, merged_group, legs_map, state.get("stops", {})
+                vehicle,
+                merged_group,
+                legs_map,
+                state.get("stops", {}),
+                matches_map=state.get("matching", {}),
             )
 
     async def async_split_journey(self, journey_id: str) -> list[dict[str, Any]]:
@@ -761,7 +1160,11 @@ class TourmetryManager:
             target_ids = {self._journey_id_for_leg(leg_id) for leg_id in leg_ids}
             return [
                 self._build_journey(
-                    vehicle, group_item, legs_map, state.get("stops", {})
+                    vehicle,
+                    group_item,
+                    legs_map,
+                    state.get("stops", {}),
+                    matches_map=state.get("matching", {}),
                 )
                 for group_item in new_groups
                 if group_item["id"] in target_ids
@@ -938,6 +1341,12 @@ class TourmetryManager:
                 overrides.append(new_override)
             overrides.sort(key=lambda item: _parse_timestamp(item["split_at"]))
 
+            matching = state.get("matching")
+            if not isinstance(matching, dict):
+                matching = {}
+                state["matching"] = matching
+            matching.pop(leg_id, None)
+
             state["legs"] = new_legs
             state["journeys"] = new_journeys
             state["manual_splits"] = overrides
@@ -945,6 +1354,12 @@ class TourmetryManager:
 
             stops_map = state.get("stops", {})
             return [
-                self._build_journey(vehicle, group_item, new_legs, stops_map)
+                self._build_journey(
+                    vehicle,
+                    group_item,
+                    new_legs,
+                    stops_map,
+                    matches_map=matching,
+                )
                 for group_item in new_single_groups
             ]

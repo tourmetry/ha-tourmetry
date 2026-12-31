@@ -34,6 +34,7 @@ from .manager import TourmetryManager
 from .models import InfluxConfig, InvalidInfluxUrl
 from .views import (
     TourmetryJourneyDetailView,
+    TourmetryJourneyMatchView,
     TourmetryJourneyMergeView,
     TourmetryJourneySplitView,
     TourmetryJourneysView,
@@ -98,6 +99,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             TourmetryVehiclePreviewView(),
             TourmetryJourneysView(),
             TourmetryJourneyDetailView(),
+            TourmetryJourneyMatchView(),
             TourmetrySyncView(),
             TourmetryJourneyMergeView(),
             TourmetryJourneySplitView(),

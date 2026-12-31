@@ -108,6 +108,39 @@ class OptionsFlow:
 
     config_entry: Any = None
 
+    def async_create_entry(self, *, title: str, data: dict[str, Any]) -> dict[str, Any]:
+        return {"type": "create_entry", "title": title, "data": data}
+
+    def async_show_form(
+        self,
+        *,
+        step_id: str,
+        data_schema: Any = None,
+        errors: dict[str, str] | None = None,
+        description_placeholders: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "type": "form",
+            "step_id": step_id,
+            "data_schema": data_schema,
+            "errors": errors or {},
+            "description_placeholders": description_placeholders or {},
+        }
+
+    def async_show_menu(
+        self,
+        *,
+        step_id: str,
+        menu_options: list[str],
+        description_placeholders: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "type": "menu",
+            "step_id": step_id,
+            "menu_options": list(menu_options),
+            "description_placeholders": description_placeholders or {},
+        }
+
 
 class ConfigFlow:
     """Minimal ConfigFlow base for config flow unit tests."""

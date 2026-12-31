@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-31
+
+### Added
+
+- Optional self-hosted map matching for Valhalla (`/trace_route`) and OSRM (`/match/v1/driving/...`) with provider abstraction, track downsampling and plausibility checks
+- Per-leg match cache in Home Assistant storage with track fingerprint and provider/URL invalidation; merge, split and repeated syncs reuse valid matches, leg splits invalidate the affected match
+- New journey action **Match route / Re-match route** and configurable trigger **When opening a trip**; matching is disabled by default and never runs for the whole history
+- Matched route geometry on the map with raw GPS fallback and route-source legend; matching errors leave the raw route visible
+- Map matching distance source: odometer stays authoritative, otherwise matched distance replaces GPS distance and recalculates electric and fuel consumption per leg and for merged journeys
+- Map matching options with provider, base URL, optional Basic Auth, TLS verification switch and secret-safe settings API
+- Authenticated `POST /api/tourmetry/journeys/{journey_id}/match` endpoint with optional `force`
+- Unit tests for matching providers, cache/invalidation and metrics plus real Home Assistant tests for options and API behaviour
+
 ## [0.4.3] - 2026-12-30
 
 ### Fixed

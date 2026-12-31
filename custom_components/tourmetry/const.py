@@ -6,7 +6,7 @@ from typing import Final
 
 DOMAIN: Final = "tourmetry"
 BRAND_NAME: Final = "TourMetry"
-VERSION: Final = "0.4.3"
+VERSION: Final = "0.5.0"
 
 REPOSITORY_URL: Final = "https://github.com/tourmetry/ha-tourmetry"
 
@@ -48,6 +48,38 @@ DEFAULT_MAP_ATTRIBUTION: Final = (
     "OpenFreeMap · © OpenMapTiles · Data from OpenStreetMap"
 )
 DEFAULT_CUSTOM_MAP_ATTRIBUTION: Final = "© OpenStreetMap contributors"
+
+# Map matching
+CONF_MATCHING_ENABLED: Final = "matching_enabled"
+CONF_MATCHING_PROVIDER: Final = "matching_provider"
+CONF_MATCHING_URL: Final = "matching_url"
+CONF_MATCHING_USERNAME: Final = "matching_username"
+CONF_MATCHING_PASSWORD: Final = "matching_password"
+CONF_MATCHING_VERIFY_SSL: Final = "matching_verify_ssl"
+CONF_MATCHING_TRIGGER: Final = "matching_trigger"
+MATCHING_PROVIDER_VALHALLA: Final = "valhalla"
+MATCHING_PROVIDER_OSRM: Final = "osrm"
+MATCHING_PROVIDERS: Final[tuple[str, ...]] = (
+    MATCHING_PROVIDER_VALHALLA,
+    MATCHING_PROVIDER_OSRM,
+)
+DEFAULT_MATCHING_PROVIDER: Final = MATCHING_PROVIDER_VALHALLA
+MATCHING_TRIGGER_MANUAL: Final = "manual"
+MATCHING_TRIGGER_ON_OPEN: Final = "on_open"
+MATCHING_TRIGGERS: Final[tuple[str, ...]] = (
+    MATCHING_TRIGGER_MANUAL,
+    MATCHING_TRIGGER_ON_OPEN,
+)
+DEFAULT_MATCHING_TRIGGER: Final = MATCHING_TRIGGER_MANUAL
+DEFAULT_MATCHING_VERIFY_SSL: Final = True
+MATCHING_REQUEST_TIMEOUT: Final = 30.0
+MATCHING_MAX_POINTS: Final = 100
+MATCHING_ALGORITHM_VERSION: Final = 1
+MATCHING_MAX_ENDPOINT_DRIFT_M: Final = 2000.0
+MATCHING_MIN_RAW_DISTANCE_RATIO: Final = 0.25
+MATCHING_MAX_RAW_DISTANCE_RATIO: Final = 4.0
+MATCHING_MIN_GEOMETRY_DISTANCE_RATIO: Final = 0.5
+MATCHING_MAX_GEOMETRY_DISTANCE_RATIO: Final = 2.0
 
 # InfluxDB connection
 CONF_URL: Final = "url"
@@ -126,6 +158,9 @@ STOP_KIND_CHARGING: Final = "charging"
 STOP_KIND_REFUELING: Final = "refueling"
 STOP_KIND_BOTH: Final = "charging_refueling"
 
+DISTANCE_SOURCE_ODOMETER: Final = "odometer"
+DISTANCE_SOURCE_MATCHED: Final = "matched"
+DISTANCE_SOURCE_GPS: Final = "gps"
 QUALITY_GPS_DISTANCE_FALLBACK: Final = "gps_distance_fallback"
 QUALITY_ODOMETER_MISSING: Final = "odometer_missing"
 QUALITY_ODOMETER_INVALID: Final = "odometer_invalid"

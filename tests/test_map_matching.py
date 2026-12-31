@@ -1,0 +1,392 @@
+"""Tests for map matching providers, validation and settings."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+from typing import Any
+
+import aiohttp
+import pytest
+
+from custom_components.tourmetry.const import (
+    CONF_MATCHING_ENABLED,
+    CONF_MATCHING_PASSWORD,
+    CONF_MATCHING_PROVIDER,
+    CONF_MATCHING_TRIGGER,
+    CONF_MATCHING_URL,
+    CONF_MATCHING_USERNAME,
+    CONF_MATCHING_VERIFY_SSL,
+    MATCHING_PROVIDER_OSRM,
+    MATCHING_PROVIDER_VALHALLA,
+)
+from custom_components.tourmetry.map_matching import (
+    InvalidMatchingUrl,
+    MapMatcher,
+    MapMatchingError,
+    MatchingConfig,
+    MatchResult,
+    _validate_match_result,
+    decode_polyline,
+    downsample_points,
+    matching_config_signature,
+    normalize_matching_url,
+    resolve_matching_settings,
+    track_fingerprint,
+)
+
+
+def _encode_value(value: int) -> str:
+    value = ~(value << 1) if value < 0 else value << 1
+    chunks: list[str] = []
+    while value >= 0x20:
+        chunks.append(chr((0x20 | (value & 0x1F)) + 63))
+        value >>= 5
+    chunks.append(chr(value + 63))
+    return "".join(chunks)
+
+
+def _encode_polyline(points: list[tuple[float, float]], precision: int = 6) -> str:
+    factor = 10**precision
+    previous_lat = 0
+    previous_lon = 0
+    chunks: list[str] = []
+    for latitude, longitude in points:
+        lat = round(latitude * factor)
+        lon = round(longitude * factor)
+        chunks.append(_encode_value(lat - previous_lat))
+        chunks.append(_encode_value(lon - previous_lon))
+        previous_lat = lat
+        previous_lon = lon
+    return "".join(chunks)
+
+
+class FakeResponse:
+    def __init__(self, status: int, body: Any) -> None:
+        self.status = status
+        self._body = body if isinstance(body, str) else json.dumps(body)
+
+    async def text(self) -> str:
+        return self._body
+
+    async def __aenter__(self) -> FakeResponse:
+        return self
+
+    async def __aexit__(self, *args: Any) -> None:
+        return None
+
+
+class FakeSession:
+    def __init__(
+        self,
+        *,
+        status: int = 200,
+        body: Any = None,
+        error: Exception | None = None,
+    ) -> None:
+        self.status = status
+        self.body = body if body is not None else {}
+        self.error = error
+        self.calls: list[dict[str, Any]] = []
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        params: dict[str, str] | None = None,
+        json: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> FakeResponse:
+        self.calls.append(
+            {
+                "method": method,
+                "url": url,
+                "params": params,
+                "json": json,
+                "headers": headers,
+            }
+        )
+        if self.error is not None:
+            raise self.error
+        return FakeResponse(self.status, self.body)
+
+
+RAW_POINTS = [(50.0, 9.0), (50.005, 9.005), (50.01, 9.01)]
+
+
+def _valhalla_config(**overrides: Any) -> MatchingConfig:
+    data: dict[str, Any] = {
+        "enabled": True,
+        "provider": MATCHING_PROVIDER_VALHALLA,
+        "url": "https://valhalla.example.test",
+        "username": "tourmetry",
+        "password": "secret",
+    }
+    data.update(overrides)
+    return MatchingConfig(**data)
+
+
+def _osrm_config(**overrides: Any) -> MatchingConfig:
+    data: dict[str, Any] = {
+        "enabled": True,
+        "provider": MATCHING_PROVIDER_OSRM,
+        "url": "https://osrm.example.test",
+    }
+    data.update(overrides)
+    return MatchingConfig(**data)
+
+
+def test_normalize_matching_url() -> None:
+    assert (
+        normalize_matching_url("https://valhalla.example.test/prefix/")
+        == "https://valhalla.example.test/prefix"
+    )
+    for invalid in (
+        "",
+        "valhalla.example.test",
+        "ftp://valhalla.example.test",
+        "https://user:pass@valhalla.example.test",
+        "https://valhalla.example.test/?x=1",
+        "https://valhalla.example.test/#fragment",
+        "https://valhalla.example.test/a b",
+    ):
+        with pytest.raises(InvalidMatchingUrl):
+            normalize_matching_url(invalid)
+
+
+def test_matching_config_and_public_settings_never_expose_secrets() -> None:
+    options = {
+        CONF_MATCHING_ENABLED: True,
+        CONF_MATCHING_PROVIDER: MATCHING_PROVIDER_OSRM,
+        CONF_MATCHING_URL: "https://valhalla.example.test/",
+        CONF_MATCHING_USERNAME: "tourmetry",
+        CONF_MATCHING_PASSWORD: "super-secret-password",
+        CONF_MATCHING_VERIFY_SSL: False,
+        CONF_MATCHING_TRIGGER: "on_open",
+    }
+    config = MatchingConfig.from_options(options)
+    assert config.url == "https://valhalla.example.test"
+    assert config.verify_ssl is False
+    assert config.active is True
+
+    public = resolve_matching_settings(options)
+    assert public == {
+        "enabled": True,
+        "configured": True,
+        "provider": "osrm",
+        "trigger": "on_open",
+    }
+    assert "super-secret-password" not in str(public)
+    assert "valhalla.example.test" not in str(public)
+    assert "tourmetry" not in str(public)
+
+    defaults = MatchingConfig.from_options({})
+    assert defaults.enabled is False
+    assert defaults.configured is False
+    assert defaults.active is False
+    assert defaults.provider == "valhalla"
+    assert defaults.trigger == "manual"
+    assert defaults.verify_ssl is True
+
+    invalid = MatchingConfig.from_options(
+        {CONF_MATCHING_ENABLED: True, CONF_MATCHING_URL: "not a url"}
+    )
+    assert invalid.configured is False
+    assert invalid.active is False
+
+
+def test_track_fingerprint_and_signature_are_stable() -> None:
+    first = [["2026-12-27T08:00:00+00:00", 50.0, 9.0]]
+    second = [["2026-12-27T08:00:00+00:00", 50.01, 9.0]]
+    assert track_fingerprint(first) == track_fingerprint(list(first))
+    assert track_fingerprint(first) != track_fingerprint(second)
+
+    config = _valhalla_config(password="first")
+    same_signature = _valhalla_config(password="second")
+    assert matching_config_signature(config) == matching_config_signature(
+        same_signature
+    )
+    assert matching_config_signature(config) != matching_config_signature(
+        _valhalla_config(url="https://other.example.test")
+    )
+
+
+def test_downsample_and_polyline() -> None:
+    points = [(50.0 + index * 0.0001, 9.0) for index in range(250)]
+    sampled = downsample_points(points, max_points=100)
+    assert len(sampled) == 100
+    assert sampled[0] == points[0]
+    assert sampled[-1] == points[-1]
+    assert len(downsample_points(points[:10], max_points=100)) == 10
+
+    encoded = _encode_polyline([(50.0, 9.0), (50.01, 9.02)])
+    decoded = decode_polyline(encoded, precision=6)
+    assert decoded[0] == pytest.approx((50.0, 9.0), abs=1e-6)
+    assert decoded[-1] == pytest.approx((50.01, 9.02), abs=1e-6)
+
+
+def test_valhalla_match_request_auth_and_polyline_parsing() -> None:
+    encoded = _encode_polyline([(50.0, 9.0), (50.005, 9.005), (50.01, 9.01)])
+    session = FakeSession(
+        body={
+            "trip": {
+                "legs": [
+                    {
+                        "shape": encoded,
+                        "summary": {"length": 1.5},
+                    }
+                ]
+            }
+        }
+    )
+    matcher = MapMatcher(_valhalla_config(), session)
+
+    result = asyncio.run(matcher.async_match(RAW_POINTS))
+
+    assert result.provider == "valhalla"
+    assert result.distance_m == pytest.approx(1500.0)
+    assert result.geometry[0] == pytest.approx((50.0, 9.0), abs=1e-6)
+    assert result.geometry[-1] == pytest.approx((50.01, 9.01), abs=1e-6)
+
+    call = session.calls[0]
+    assert call["method"] == "POST"
+    assert call["url"] == "https://valhalla.example.test/trace_route"
+    assert call["json"]["costing"] == "auto"
+    assert call["json"]["shape_match"] == "map_snap"
+    assert call["json"]["shape"][0] == {"lat": 50.0, "lon": 9.0}
+    assert call["headers"]["Content-Type"] == "application/json"
+    expected = base64.b64encode(b"tourmetry:secret").decode("ascii")
+    assert call["headers"]["Authorization"] == f"Basic {expected}"
+    assert "secret" not in str(result).lower()
+
+
+def test_osrm_match_request_and_geojson_parsing() -> None:
+    session = FakeSession(
+        body={
+            "code": "Ok",
+            "matchings": [
+                {
+                    "distance": 1500.0,
+                    "geometry": {
+                        "type": "LineString",
+                        "coordinates": [
+                            [9.0, 50.0],
+                            [9.005, 50.005],
+                            [9.01, 50.01],
+                        ],
+                    },
+                }
+            ],
+        }
+    )
+    matcher = MapMatcher(_osrm_config(), session)
+
+    result = asyncio.run(matcher.async_match(RAW_POINTS))
+
+    assert result.provider == "osrm"
+    assert result.distance_m == pytest.approx(1500.0)
+    assert result.geometry[0] == (50.0, 9.0)
+    assert result.geometry[-1] == (50.01, 9.01)
+
+    call = session.calls[0]
+    assert call["method"] == "GET"
+    assert call["url"] == (
+        "https://osrm.example.test/match/v1/driving/"
+        "9.000000,50.000000;9.005000,50.005000;9.010000,50.010000"
+    )
+    assert call["params"] == {
+        "geometries": "geojson",
+        "overview": "full",
+        "steps": "false",
+        "annotations": "false",
+        "tidy": "true",
+        "gaps": "ignore",
+    }
+    assert "Authorization" not in call["headers"]
+
+
+def test_matching_error_mapping() -> None:
+    matcher = MapMatcher(_valhalla_config(), FakeSession(status=401, body={}))
+    with pytest.raises(MapMatchingError) as auth:
+        asyncio.run(matcher.async_match(RAW_POINTS))
+    assert auth.value.code == "auth_failed"
+    assert auth.value.fatal is True
+    assert "secret" not in str(auth.value).lower()
+
+    matcher = MapMatcher(_valhalla_config(), FakeSession(status=429, body={}))
+    with pytest.raises(MapMatchingError) as rate:
+        asyncio.run(matcher.async_match(RAW_POINTS))
+    assert rate.value.code == "rate_limited"
+
+    matcher = MapMatcher(_valhalla_config(), FakeSession(status=200, body="oops"))
+    with pytest.raises(MapMatchingError) as invalid:
+        asyncio.run(matcher.async_match(RAW_POINTS))
+    assert invalid.value.code == "invalid_response"
+
+    matcher = MapMatcher(
+        _valhalla_config(), FakeSession(error=aiohttp.ClientConnectionError())
+    )
+    with pytest.raises(MapMatchingError) as connection:
+        asyncio.run(matcher.async_match(RAW_POINTS))
+    assert connection.value.code == "connection_failed"
+
+    matcher = MapMatcher(_valhalla_config(), FakeSession(error=TimeoutError()))
+    with pytest.raises(MapMatchingError) as timeout:
+        asyncio.run(matcher.async_match(RAW_POINTS))
+    assert timeout.value.code == "timeout"
+
+    matcher = MapMatcher(
+        _osrm_config(),
+        FakeSession(body={"code": "NoMatch", "message": "no match"}),
+    )
+    with pytest.raises(MapMatchingError) as no_match:
+        asyncio.run(matcher.async_match(RAW_POINTS))
+    assert no_match.value.code == "provider_error"
+
+
+def test_inactive_or_short_tracks_do_not_call_provider() -> None:
+    session = FakeSession()
+    matcher = MapMatcher(
+        MatchingConfig(enabled=False, url="https://valhalla.example.test"),
+        session,
+    )
+    with pytest.raises(MapMatchingError) as inactive:
+        asyncio.run(matcher.async_match(RAW_POINTS))
+    assert inactive.value.code == "matching_not_configured"
+
+    matcher = MapMatcher(_valhalla_config(), session)
+    with pytest.raises(MapMatchingError) as short:
+        asyncio.run(matcher.async_match([(50.0, 9.0)]))
+    assert short.value.code == "insufficient_track"
+    assert session.calls == []
+
+
+def test_plausibility_validation() -> None:
+    raw = [(50.0, 9.0), (50.01, 9.0)]
+    geometry = ((50.0, 9.0), (50.01, 9.0))
+
+    _validate_match_result(MatchResult(geometry, 1200.0, "valhalla"), raw)
+
+    with pytest.raises(MapMatchingError) as endpoint:
+        _validate_match_result(
+            MatchResult(((50.0, 9.0), (50.08, 9.0)), 1200.0, "valhalla"),
+            raw,
+        )
+    assert endpoint.value.code == "implausible_result"
+
+    with pytest.raises(MapMatchingError) as ratio:
+        _validate_match_result(MatchResult(geometry, 20000.0, "valhalla"), raw)
+    assert ratio.value.code == "implausible_result"
+
+    with pytest.raises(MapMatchingError) as geometry_ratio:
+        _validate_match_result(
+            MatchResult(
+                ((50.0, 9.0), (50.001, 9.0), (50.01, 9.0)),
+                5000.0,
+                "valhalla",
+            ),
+            raw,
+        )
+    assert geometry_ratio.value.code == "implausible_result"

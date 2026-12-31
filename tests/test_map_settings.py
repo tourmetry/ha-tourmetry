@@ -114,7 +114,13 @@ def test_settings_view_returns_resolved_map_settings_without_secrets() -> None:
             "attribution": DEFAULT_MAP_ATTRIBUTION,
             "provider": "openfreemap",
             "preset": True,
-        }
+        },
+        "matching": {
+            "enabled": False,
+            "configured": False,
+            "provider": "valhalla",
+            "trigger": "manual",
+        },
     }
     assert "secret" not in str(result).lower()
 

@@ -18,6 +18,13 @@ from custom_components.tourmetry.const import (
     CONF_MAP_CUSTOM_ATTRIBUTION,
     CONF_MAP_CUSTOM_STYLE_URL,
     CONF_MAP_STYLE,
+    CONF_MATCHING_ENABLED,
+    CONF_MATCHING_PASSWORD,
+    CONF_MATCHING_PROVIDER,
+    CONF_MATCHING_TRIGGER,
+    CONF_MATCHING_URL,
+    CONF_MATCHING_USERNAME,
+    CONF_MATCHING_VERIFY_SSL,
     CONF_ODOMETER_ENTITY_ID,
     CONF_PASSWORD,
     CONF_TRACKER_ENTITY_ID,
@@ -36,6 +43,7 @@ from custom_components.tourmetry.const import (
     SUBENTRY_TYPE_VEHICLE,
     VEHICLE_TYPE_EV,
 )
+from custom_components.tourmetry.map_matching import MapMatchingError, MatchResult
 from custom_components.tourmetry.models import (
     EntityBinding,
     PreviewPoint,
@@ -520,10 +528,22 @@ async def test_map_options_flow_and_settings_api(
         "https://tiles.openfreemap.org/styles/liberty"
     )
     assert payload["map"]["preset"] is True
+    assert payload["matching"] == {
+        "enabled": False,
+        "configured": False,
+        "provider": "valhalla",
+        "trigger": "manual",
+    }
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert result["type"] is FlowResultType.FORM
+    assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "init"
+    assert set(result["menu_options"]) == {"map", "matching"}
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "map"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "map"
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {
@@ -543,6 +563,9 @@ async def test_map_options_flow_and_settings_api(
     assert payload["map"]["style_url"] == ("https://tiles.openfreemap.org/styles/dark")
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "map"}
+    )
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {
@@ -574,7 +597,67 @@ async def test_map_options_flow_and_settings_api(
         "provider": "custom",
         "preset": False,
     }
+    assert payload["matching"] == {
+        "enabled": False,
+        "configured": False,
+        "provider": "valhalla",
+        "trigger": "manual",
+    }
     assert "password" not in str(payload).lower()
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "matching"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "matching"
+    invalid = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_MATCHING_ENABLED: True,
+            CONF_MATCHING_PROVIDER: "valhalla",
+            CONF_MATCHING_URL: "https://user:pass@valhalla.example.test",
+            CONF_MATCHING_USERNAME: "tourmetry",
+            CONF_MATCHING_PASSWORD: "matching-secret",
+            CONF_MATCHING_VERIFY_SSL: False,
+            CONF_MATCHING_TRIGGER: "manual",
+        },
+    )
+    assert invalid["type"] is FlowResultType.FORM
+    assert invalid["errors"] == {CONF_MATCHING_URL: "invalid_matching_url"}
+
+    saved = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_MATCHING_ENABLED: True,
+            CONF_MATCHING_PROVIDER: "valhalla",
+            CONF_MATCHING_URL: "https://valhalla.example.test/prefix/",
+            CONF_MATCHING_USERNAME: "tourmetry",
+            CONF_MATCHING_PASSWORD: "matching-secret",
+            CONF_MATCHING_VERIFY_SSL: False,
+            CONF_MATCHING_TRIGGER: "on_open",
+        },
+    )
+    assert saved["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    updated = hass.config_entries.async_get_entry(entry.entry_id)
+    assert updated.options[CONF_MATCHING_URL] == (
+        "https://valhalla.example.test/prefix"
+    )
+    assert updated.options[CONF_MATCHING_PASSWORD] == "matching-secret"
+    assert updated.options[CONF_MAP_STYLE] == MAP_STYLE_CUSTOM
+
+    response = await client.get("/api/tourmetry/settings")
+    payload = await response.json()
+    assert payload["matching"] == {
+        "enabled": True,
+        "configured": True,
+        "provider": "valhalla",
+        "trigger": "on_open",
+    }
+    assert "matching-secret" not in str(payload)
+    assert "valhalla.example.test" not in str(payload)
+    assert "tourmetry" not in str(payload["matching"])
 
 
 async def test_split_leg_api_at_internal_stop(
@@ -668,3 +751,177 @@ async def test_split_leg_api_at_internal_stop(
         assert len(listing["journeys"]) == 2
         newest = listing["journeys"][0]
         assert newest["previous_stop"]["id"] == stop["id"]
+
+
+async def test_map_matching_api_options_and_secret_handling(
+    hass: HomeAssistant, hass_client: Any
+) -> None:
+    entry = await _create_entry(hass)
+    subentry, _ = await _add_vehicle(hass, entry, _ev_preview_mock_with_battery())
+    base = (datetime.now(UTC) - timedelta(days=1)).replace(
+        hour=8, minute=0, second=0, microsecond=0
+    )
+
+    def at(minutes: float) -> datetime:
+        return base + timedelta(minutes=minutes)
+
+    scripted = {
+        ROLE_TRACKER: [
+            PreviewPoint(
+                timestamp=at(0),
+                values={"latitude": 50.0, "longitude": 9.0},
+            ),
+            PreviewPoint(
+                timestamp=at(5),
+                values={"latitude": 50.01, "longitude": 9.0},
+            ),
+            PreviewPoint(
+                timestamp=at(10),
+                values={"latitude": 50.02, "longitude": 9.0},
+            ),
+        ],
+        ROLE_ODOMETER: [
+            PreviewPoint(timestamp=at(0), values={"value": 100.0}),
+            PreviewPoint(timestamp=at(5), values={"value": 101.0}),
+            PreviewPoint(timestamp=at(10), values={"value": 102.0}),
+        ],
+        ROLE_BATTERY_LEVEL: [
+            PreviewPoint(timestamp=at(0), values={"value": 84.0}),
+            PreviewPoint(timestamp=at(9), values={"value": 78.0}),
+        ],
+    }
+
+    async def fetch_for(
+        binding: EntityBinding, start: datetime, end: datetime
+    ) -> list[PreviewPoint]:
+        del start, end
+        return list(scripted.get(binding.role, []))
+
+    client = await hass_client()
+    vehicle_id = subentry.subentry_id
+    with patch(
+        "custom_components.tourmetry.influx.InfluxDB1Client.async_fetch_binding",
+        new=AsyncMock(side_effect=fetch_for),
+    ):
+        sync_response = await client.post(f"/api/tourmetry/vehicles/{vehicle_id}/sync")
+        assert sync_response.status == 200
+        assert (await sync_response.json())["journeys"] == 1
+
+    listing_response = await client.get(
+        f"/api/tourmetry/vehicles/{vehicle_id}/journeys"
+    )
+    listing = await listing_response.json()
+    journey_id = listing["journeys"][0]["id"]
+
+    disabled = await client.post(f"/api/tourmetry/journeys/{journey_id}/match", json={})
+    assert disabled.status == 400
+    assert (await disabled.json())["error"] == "matching_disabled"
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "matching"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_MATCHING_ENABLED: True,
+            CONF_MATCHING_PROVIDER: "valhalla",
+            CONF_MATCHING_URL: "https://valhalla.example.test",
+            CONF_MATCHING_USERNAME: "tourmetry",
+            CONF_MATCHING_PASSWORD: "matching-secret",
+            CONF_MATCHING_VERIFY_SSL: False,
+            CONF_MATCHING_TRIGGER: "manual",
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    updated_entry = hass.config_entries.async_get_entry(entry.entry_id)
+    assert updated_entry.options[CONF_MATCHING_ENABLED] is True
+    assert updated_entry.options[CONF_MATCHING_URL] == "https://valhalla.example.test"
+
+    detail_response = await client.get(f"/api/tourmetry/journeys/{journey_id}")
+    detail = await detail_response.json()
+    assert detail["matching"]["status"] == "unmatched"
+    assert detail["matching"]["needs_match"] is True
+    assert detail["legs"][0]["matching"]["status"] == "unmatched"
+    assert len(detail["legs"][0]["track"]) == 3
+    assert "geometry" not in detail["legs"][0]["matching"]
+
+    match_result = MatchResult(
+        geometry=(
+            (50.0, 9.0),
+            (50.005, 9.0),
+            (50.01, 9.0),
+            (50.02, 9.0),
+        ),
+        distance_m=2500.0,
+        provider="valhalla",
+    )
+    matcher = AsyncMock(return_value=match_result)
+    with patch(
+        "custom_components.tourmetry.map_matching.MapMatcher.async_match",
+        new=matcher,
+    ):
+        matcher.side_effect = MapMatchingError(
+            "connection_failed", "offline", fatal=True
+        )
+        failed_response = await client.post(
+            f"/api/tourmetry/journeys/{journey_id}/match", json={}
+        )
+        assert failed_response.status == 200
+        failed = await failed_response.json()
+        assert failed["result"]["status"] == "failed"
+        assert failed["result"]["legs"][0]["error"] == "connection_failed"
+        assert failed["journey"]["matching"]["status"] == "unmatched"
+        assert failed["journey"]["legs"][0]["matching"]["status"] == "unmatched"
+        assert len(failed["journey"]["legs"][0]["track"]) == 3
+        assert "geometry" not in failed["journey"]["legs"][0]["matching"]
+        assert matcher.await_count == 1
+
+        matcher.side_effect = None
+        matched_response = await client.post(
+            f"/api/tourmetry/journeys/{journey_id}/match", json={}
+        )
+        assert matched_response.status == 200
+        matched = await matched_response.json()
+        assert matched["result"]["status"] == "matched"
+        assert matched["journey"]["matching"]["all_matched"] is True
+        leg = matched["journey"]["legs"][0]
+        assert leg["matching"]["status"] == "matched"
+        assert leg["matching"]["used_for_distance"] is False
+        assert len(leg["matching"]["geometry"]) == 4
+        assert len(leg["track"]) == 3
+        assert leg["distance_m"] == 2000.0
+        assert leg["distance_source"] == "odometer"
+        assert matcher.await_count == 2
+
+        cached_response = await client.post(
+            f"/api/tourmetry/journeys/{journey_id}/match", json={}
+        )
+        cached = await cached_response.json()
+        assert cached["result"]["status"] == "unchanged"
+        assert cached["result"]["legs"][0]["status"] == "cached"
+        assert matcher.await_count == 2
+
+        forced_response = await client.post(
+            f"/api/tourmetry/journeys/{journey_id}/match", json={"force": True}
+        )
+        forced = await forced_response.json()
+        assert forced["result"]["status"] == "matched"
+        assert matcher.await_count == 3
+
+    settings_response = await client.get("/api/tourmetry/settings")
+    settings = await settings_response.json()
+    assert settings["matching"] == {
+        "enabled": True,
+        "configured": True,
+        "provider": "valhalla",
+        "trigger": "manual",
+    }
+    assert "matching-secret" not in str(settings)
+    assert "valhalla.example.test" not in str(settings)
+
+    reloaded = await client.get(f"/api/tourmetry/journeys/{journey_id}")
+    persisted = await reloaded.json()
+    assert persisted["matching"]["all_matched"] is True
+    assert len(persisted["legs"][0]["matching"]["geometry"]) == 4

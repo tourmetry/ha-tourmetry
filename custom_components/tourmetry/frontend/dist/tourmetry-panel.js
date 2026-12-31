@@ -34203,20 +34203,25 @@ var wY = "tourmetry-route", TY = "tourmetry-route-casing", EY = "tourmetry-route
 	}
 }, 
 // src/tourmetry-panel.ts
-aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.3", sX = 20, cX = 200, lX = 240, uX = {
+aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.5.0", sX = 20, cX = 200, lX = 240, uX = {
 	style: "openfreemap_liberty",
 	style_url: "https://tiles.openfreemap.org/styles/liberty",
 	attribution: "OpenFreeMap · © OpenMapTiles · Data from OpenStreetMap",
 	provider: "openfreemap",
 	preset: !0
-}, dX = [
+}, dX = {
+	enabled: !1,
+	configured: !1,
+	provider: "valhalla",
+	trigger: "manual"
+}, fX = [
 	"#0f9f8f",
 	"#2f6fed",
 	"#d97706",
 	"#7c3aed",
 	"#db2777",
 	"#0891b2"
-], fX = {
+], pX = {
 	de: {
 		menuLabel: "Menü öffnen",
 		eyebrow: "Home Assistant Integration · Meilenstein 3",
@@ -34285,7 +34290,8 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.3", sX = 20, cX = 20
 		mapLoading: "Route wird geladen …",
 		mapEmpty: "Noch keine Fahrt zum Anzeigen.",
 		mapFallback: "Kartenhintergrund nicht verfügbar – Route wird ohne Kacheln angezeigt.",
-		mapLegendGps: "GPS-Track",
+		mapLegendMatched: "Gematchte Route",
+		mapLegendGps: "GPS-Track (Rohdaten)",
 		mapExpand: "Karte im Vollbild öffnen",
 		mapCollapse: "Vollbild schließen",
 		vehicleSelectorLabel: "Fahrzeug auswählen",
@@ -34303,8 +34309,33 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.3", sX = 20, cX = 20
 		tripLegLabel: (e) => `Etappe ${e}`,
 		tripStopLabel: "Stopp",
 		tripSourceOdometer: "Kilometerstand",
+		tripSourceMatched: "Map Matching",
 		tripSourceGps: "GPS-Track",
 		tripSourceMixed: "Gemischt",
+		matchingTitle: "Map Matching",
+		matchingStatusMatched: (e) => `Route: gematcht (${e})`,
+		matchingStatusPartial: (e, t) => `Route: ${e} von ${t} Etappen gematcht`,
+		matchingStatusGps: "Route: Rohdaten (GPS)",
+		matchingStatusStale: "Route: Match veraltet",
+		matchingStatusRunning: "Route wird gematcht …",
+		matchingButton: "Route matchen",
+		matchingRematchButton: "Route neu matchen",
+		matchingErrors: {
+			auth_failed: "Authentifizierung am Matching-Dienst fehlgeschlagen. Prüfe Benutzername und Passwort.",
+			connection_failed: "Matching-Dienst nicht erreichbar. Prüfe URL, Netzwerk und Reverse Proxy.",
+			timeout: "Matching-Dienst hat nicht rechtzeitig geantwortet.",
+			rate_limited: "Matching-Dienst hat das Rate-Limit erreicht. Versuche es später erneut.",
+			invalid_response: "Matching-Dienst hat eine ungültige Antwort geliefert.",
+			implausible_result: "Das Matching-Ergebnis war unplausibel und wurde verworfen. Die Rohroute bleibt sichtbar.",
+			provider_error: "Matching-Dienst konnte die Route nicht verarbeiten. Die Rohroute bleibt sichtbar.",
+			insufficient_track: "Der Track hat zu wenige gültige Punkte für ein Matching.",
+			invalid_track: "Der Track konnte nicht verarbeitet werden.",
+			track_changed: "Der Track hat sich während des Matchings geändert. Bitte erneut matchen.",
+			matching_disabled: "Map Matching ist deaktiviert.",
+			matching_not_configured: "Map Matching ist nicht vollständig konfiguriert. Prüfe die Integrationsoptionen.",
+			matching_in_progress: "Für diese Fahrt läuft bereits ein Matching. Bitte kurz warten."
+		},
+		matchingErrorGeneric: "Route konnte nicht gematcht werden. Die Rohroute bleibt sichtbar.",
 		tripEstimated: "aus Füllstand × Kapazität",
 		tripMergePrevious: "Mit vorheriger Fahrt verbinden",
 		tripMergeNext: "Mit nächster Fahrt verbinden",
@@ -34339,7 +34370,7 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.3", sX = 20, cX = 20
 		},
 		notAvailable: "–",
 		repoLink: "Projekt auf GitHub",
-		footer: "M3 · Karte & Routen · Mit Sorgfalt für Home Assistant gebaut",
+		footer: "M3.2 · Karte, Routen & Matching · Mit Sorgfalt für Home Assistant gebaut",
 		privacyNote: "Keine Telemetrie. Deine Standortdaten bleiben in deiner Installation."
 	},
 	en: {
@@ -34410,7 +34441,8 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.3", sX = 20, cX = 20
 		mapLoading: "Loading route …",
 		mapEmpty: "No trip to display yet.",
 		mapFallback: "Map background unavailable – showing route without tiles.",
-		mapLegendGps: "GPS track",
+		mapLegendMatched: "Matched route",
+		mapLegendGps: "GPS track (raw)",
 		mapExpand: "Open map in fullscreen",
 		mapCollapse: "Close fullscreen",
 		vehicleSelectorLabel: "Select vehicle",
@@ -34428,8 +34460,33 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.3", sX = 20, cX = 20
 		tripLegLabel: (e) => `Leg ${e}`,
 		tripStopLabel: "Stop",
 		tripSourceOdometer: "Odometer",
+		tripSourceMatched: "Map matching",
 		tripSourceGps: "GPS track",
 		tripSourceMixed: "Mixed",
+		matchingTitle: "Map matching",
+		matchingStatusMatched: (e) => `Route: matched (${e})`,
+		matchingStatusPartial: (e, t) => `Route: ${e} of ${t} legs matched`,
+		matchingStatusGps: "Route: raw data (GPS)",
+		matchingStatusStale: "Route: match outdated",
+		matchingStatusRunning: "Matching route …",
+		matchingButton: "Match route",
+		matchingRematchButton: "Re-match route",
+		matchingErrors: {
+			auth_failed: "Authentication with the matching service failed. Check username and password.",
+			connection_failed: "Matching service unreachable. Check URL, network and reverse proxy.",
+			timeout: "Matching service did not respond in time.",
+			rate_limited: "Matching service rate limit reached. Try again later.",
+			invalid_response: "Matching service returned an invalid response.",
+			implausible_result: "The matching result was implausible and was discarded. The raw route stays visible.",
+			provider_error: "Matching service could not process the route. The raw route stays visible.",
+			insufficient_track: "The track has too few valid points for matching.",
+			invalid_track: "The track could not be processed.",
+			track_changed: "The track changed while matching. Please match again.",
+			matching_disabled: "Map matching is disabled.",
+			matching_not_configured: "Map matching is not fully configured. Check the integration options.",
+			matching_in_progress: "A match is already running for this trip. Please wait a moment."
+		},
+		matchingErrorGeneric: "Could not match the route. The raw route stays visible.",
 		tripEstimated: "from level × capacity",
 		tripMergePrevious: "Merge with previous trip",
 		tripMergeNext: "Merge with next trip",
@@ -34464,10 +34521,10 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.3", sX = 20, cX = 20
 		},
 		notAvailable: "–",
 		repoLink: "Project on GitHub",
-		footer: "M3 · map & routes · built with care for Home Assistant",
+		footer: "M3.2 · map, routes & matching · built with care for Home Assistant",
 		privacyNote: "No telemetry. Your location data stays in your installation."
 	}
-}, pX = he`
+}, mX = he`
   <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
     <defs>
       <linearGradient id="tm-brand-gradient" x1="0" y1="0" x2="1" y2="1">
@@ -34487,7 +34544,7 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.4.3", sX = 20, cX = 20
     <circle cx="11" cy="27.5" r="3" fill="white"></circle>
     <circle cx="29.5" cy="25.5" r="3" fill="white" fill-opacity="0.9"></circle>
   </svg>
-`, mX = he`
+`, hX = he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path>
   </svg>
@@ -34497,13 +34554,13 @@ he`
     <path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path>
   </svg>
 `;
-var hX = he`
+var gX = he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <circle cx="6" cy="18" r="2.2" fill="none" stroke="currentColor" stroke-width="2"></circle>
     <circle cx="18" cy="6" r="2.2" fill="none" stroke="currentColor" stroke-width="2"></circle>
     <path d="M8.2 18H13a3 3 0 0 0 0-6h-2a3 3 0 0 1 0-6h4.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path>
   </svg>
-`, gX = he`
+`, _X = he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M3 12h4l2.2-6 4.2 12 2.4-6H21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
   </svg>
@@ -34514,35 +34571,35 @@ he`
     <path d="M6.3 12h11.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"></path>
   </svg>
 `;
-var _X = he`
+var vX = he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
   </svg>
-`, vX = he`
+`, yX = he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"></path>
   </svg>
-`, yX = he`
+`, bX = he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <circle cx="12" cy="12" r="7" fill="currentColor"></circle>
   </svg>
-`, bX = he`
+`, xX = he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <circle cx="12" cy="12" r="6" fill="none" stroke="currentColor" stroke-width="3"></circle>
   </svg>
-`, xX = he`
+`, SX = he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M13 2 5 14h6l-1 8 8-12h-6l1-8Z" fill="currentColor"></path>
   </svg>
-`, SX = he`
+`, CX = he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M12 2C8.5 7.5 5 11 5 15a7 7 0 0 0 14 0c0-4-3.5-7.5-7-13Z" fill="currentColor"></path>
   </svg>
-`, CX = he`
+`, wX = he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <circle cx="12" cy="12" r="5" fill="currentColor"></circle>
   </svg>
-`, wX = class extends at {
+`, TX = class extends at {
 	static properties = {
 		hass: { attribute: !1 },
 		narrow: { type: Boolean },
@@ -34564,9 +34621,12 @@ var _X = he`
 		_journeyDetailError: { state: !0 },
 		_journeyActionRunning: { state: !0 },
 		_journeyActionError: { state: !0 },
+		_journeyMatchingRunning: { state: !0 },
+		_journeyMatchingErrors: { state: !0 },
 		_splitPointLegId: { state: !0 },
 		_splitPointValue: { state: !0 },
 		_mapSettings: { state: !0 },
+		_matchingSettings: { state: !0 },
 		_mapJourney: { state: !0 },
 		_mapLoading: { state: !0 },
 		_mapFallback: { state: !0 },
@@ -34581,6 +34641,16 @@ var _X = he`
 	_tripMapContainer;
 	_appliedMapJourney;
 	_autoSyncAttempted = /* @__PURE__ */ new Set();
+	_autoMatchAttempted = /* @__PURE__ */ new Set();
+	_matchingReady() {
+		return this._matchingSettings?.enabled === !0 && this._matchingSettings?.configured === !0;
+	}
+	_providerLabel(e) {
+		return e === "valhalla" ? "Valhalla" : e === "osrm" ? "OSRM" : e ?? "";
+	}
+	_matchErrorText(e) {
+		return e ? this.copy.matchingErrors[e] ?? this.copy.matchingErrorGeneric : this.copy.matchingErrorGeneric;
+	}
 	_handleKeydown = (e) => {
 		e.key === "Escape" && this._mapExpanded === !0 && this._exitMapFullscreen();
 	};
@@ -35339,6 +35409,56 @@ var _X = he`
       flex-wrap: wrap;
       gap: 8px;
       margin-top: 12px;
+    }
+
+    .matching-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 12px;
+      margin-top: 12px;
+      padding: 10px 12px;
+      border: 1px solid var(--tm-border);
+      border-radius: 12px;
+      background: color-mix(
+        in srgb,
+        var(--primary-background-color, #f3f6f8) 55%,
+        transparent
+      );
+    }
+
+    .matching-info {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 10px;
+      min-width: 0;
+    }
+
+    .matching-title {
+      font-size: 0.82rem;
+      font-weight: 750;
+    }
+
+    .matching-status {
+      color: var(--tm-muted);
+      font-size: 0.8rem;
+    }
+
+    .matching-status.matched {
+      color: var(--tm-teal);
+      font-weight: 700;
+    }
+
+    .matching-errors {
+      margin: 8px 0 0;
+      padding: 9px 12px 9px 28px;
+      border: 1px solid rgba(179, 38, 30, 0.22);
+      border-radius: 12px;
+      background: rgba(179, 38, 30, 0.06);
+      color: var(--error-color, #b3261e);
+      font-size: 0.82rem;
     }
 
     .metric-grid {
@@ -36107,7 +36227,7 @@ var _X = he`
 		return (this.hass?.locale?.language ?? this.hass?.language ?? "en").toLowerCase().startsWith("de") ? "de" : "en";
 	}
 	get copy() {
-		return fX[this.language];
+		return pX[this.language];
 	}
 	connectedCallback() {
 		super.connectedCallback(), window.addEventListener("keydown", this._handleKeydown), document.addEventListener("fullscreenchange", this._handleFullscreenChange), this._hasRendered && this.requestUpdate();
@@ -36137,12 +36257,20 @@ var _X = he`
 	}
 	async _loadMapSettings() {
 		let e = this.hass?.callApi;
-		if (typeof e != "function") this._mapSettings = { ...uX };
-		else try {
-			let t = (await e.call(this.hass, "GET", "tourmetry/settings"))?.map;
-			this._mapSettings = t && typeof t.style_url == "string" && t.style_url.length > 0 ? t : { ...uX };
-		} catch {
-			this._mapSettings = { ...uX };
+		if (typeof e != "function") this._mapSettings = { ...uX }, this._matchingSettings = { ...dX };
+		else {
+			try {
+				let t = await e.call(this.hass, "GET", "tourmetry/settings"), n = t?.map;
+				this._mapSettings = n && typeof n.style_url == "string" && n.style_url.length > 0 ? n : { ...uX };
+				let r = t?.matching;
+				this._matchingSettings = r && typeof r == "object" ? {
+					...dX,
+					...r
+				} : { ...dX };
+			} catch {
+				this._mapSettings = { ...uX }, this._matchingSettings = { ...dX };
+			}
+			this._journeyDetail && this._maybeAutoMatchJourney(this._journeyDetail);
 		}
 	}
 	_syncMap() {
@@ -36176,8 +36304,9 @@ var _X = he`
 		}
 	}
 	async _selectVehicle(e) {
+		if (this._journeyMatchingRunning === !0 || this._journeyActionRunning === !0 || this._syncRunning === !0) return;
 		let t = this._selectedVehicleId !== e;
-		this._selectedVehicleId = e, t && (this._selectedJourneyId = void 0, this._journeyDetail = void 0, this._journeyDetailError = !1, this._journeyActionError = !1, this._journeys = void 0, this._journeysTotal = void 0, this._journeysHasMore = !1, this._journeysLoadingMore = !1, this._lastSync = void 0, this._splitPointLegId = void 0, this._splitPointValue = void 0, this._mapRequestId++, this._mapJourney = void 0, this._mapLoading = !1, this._mapFallback = !1), await this._loadJourneys(e, !0);
+		this._selectedVehicleId = e, t && (this._selectedJourneyId = void 0, this._journeyDetail = void 0, this._journeyDetailError = !1, this._journeyActionError = !1, this._journeyMatchingErrors = [], this._journeys = void 0, this._journeysTotal = void 0, this._journeysHasMore = !1, this._journeysLoadingMore = !1, this._lastSync = void 0, this._splitPointLegId = void 0, this._splitPointValue = void 0, this._mapRequestId++, this._mapJourney = void 0, this._mapLoading = !1, this._mapFallback = !1), await this._loadJourneys(e, !0);
 	}
 	async _loadJourneys(e, t = !1, n = sX) {
 		let r = ++this._journeysRequestId;
@@ -36250,7 +36379,7 @@ var _X = he`
 		}
 	}
 	async _syncVehicle(e) {
-		if (this._syncRunning) return;
+		if (this._syncRunning || this._journeyMatchingRunning) return;
 		let t = this.hass?.callApi;
 		if (typeof t != "function") return;
 		this._syncRunning = !0, this._syncError = !1;
@@ -36267,10 +36396,10 @@ var _X = he`
 		n && this._selectedVehicleId === e && (await this._refreshJourneys(e), this._selectedJourneyId ? await this._loadJourneyDetail(this._selectedJourneyId) : this._ensureMapPreview(e));
 	}
 	async _toggleJourneyDetail(e) {
-		this._journeyActionRunning !== !0 && this._syncRunning !== !0 && (this._selectedJourneyId === e ? (this._selectedJourneyId = void 0, this._journeyDetail = void 0, this._journeyDetailLoading = !1, this._journeyDetailError = !1, this._journeyActionError = !1, this._splitPointLegId = void 0, this._splitPointValue = void 0, this._mapRequestId++, this._mapLoading = !1) : await this._loadJourneyDetail(e));
+		this._journeyActionRunning !== !0 && this._journeyMatchingRunning !== !0 && this._syncRunning !== !0 && (this._selectedJourneyId === e ? (this._selectedJourneyId = void 0, this._journeyDetail = void 0, this._journeyDetailLoading = !1, this._journeyDetailError = !1, this._journeyActionError = !1, this._journeyMatchingErrors = [], this._splitPointLegId = void 0, this._splitPointValue = void 0, this._mapRequestId++, this._mapLoading = !1) : await this._loadJourneyDetail(e));
 	}
 	async _loadJourneyDetail(e) {
-		this._selectedJourneyId = e, this._journeyDetailLoading = !0, this._journeyDetailError = !1, this._journeyActionError = !1, this._splitPointLegId = void 0, this._splitPointValue = void 0;
+		this._selectedJourneyId = e, this._journeyDetailLoading = !0, this._journeyDetailError = !1, this._journeyActionError = !1, this._journeyMatchingErrors = [], this._splitPointLegId = void 0, this._splitPointValue = void 0;
 		let t = ++this._mapRequestId;
 		this._mapLoading = !0;
 		let n = this.hass?.callApi;
@@ -36279,11 +36408,36 @@ var _X = he`
 			let t = await n.call(this.hass, "GET", `tourmetry/journeys/${encodeURIComponent(e)}`);
 			if (this._selectedJourneyId !== e) return;
 			if (t?.error) throw Error(t.error);
-			this._journeyDetail = t, this._mapJourney = t;
+			this._journeyDetail = t, this._mapJourney = t, this._maybeAutoMatchJourney(t);
 		} catch {
 			this._selectedJourneyId === e && (this._journeyDetail = void 0, this._journeyDetailError = !0);
 		} finally {
 			this._selectedJourneyId === e && (this._journeyDetailLoading = !1), t === this._mapRequestId && (this._mapLoading = !1);
+		}
+	}
+	_maybeAutoMatchJourney(e) {
+		if (!this._matchingReady() || this._matchingSettings?.trigger !== "on_open" || this._selectedJourneyId !== e.id || e.matching?.needs_match !== !0) return;
+		let t = `${e.id}:${e.matching?.legs_matched ?? 0}:${e.matching?.legs_total ?? 0}:${e.matching?.status ?? ""}`;
+		this._autoMatchAttempted.has(t) || (this._autoMatchAttempted.add(t), this._matchJourney());
+	}
+	async _matchJourney() {
+		let e = this._selectedJourneyId, t = this._journeyDetail, n = this._selectedVehicleId ?? t?.vehicle_id, r = this.hass?.callApi;
+		if (!e || !r || !this._matchingReady() || this._journeyMatchingRunning === !0 || this._journeyActionRunning === !0 || this._syncRunning === !0) return;
+		let i = t?.matching?.all_matched === !0;
+		this._journeyMatchingRunning = !0, this._journeyMatchingErrors = [];
+		try {
+			let t = await r.call(this.hass, "POST", `tourmetry/journeys/${encodeURIComponent(e)}/match`, { force: i });
+			if (this._selectedJourneyId !== e) return;
+			if (t?.error) {
+				this._journeyMatchingErrors = [t.error];
+				return;
+			}
+			let a = [...new Set((t?.result?.legs ?? []).map((e) => e.error).filter((e) => !!e))];
+			this._journeyMatchingErrors = a, t?.journey && (this._journeyDetail = t.journey, this._mapJourney = t.journey, n && await this._refreshJourneys(n));
+		} catch {
+			this._selectedJourneyId === e && (this._journeyMatchingErrors = ["generic"]);
+		} finally {
+			this._journeyMatchingRunning = !1;
 		}
 	}
 	_chronologicalJourneys() {
@@ -36295,7 +36449,7 @@ var _X = he`
 	}
 	async _mergeJourney(e) {
 		let t = this._selectedJourneyId, n = this._journeyDetail, r = e < 0 ? n?.previous_journey_id : n?.next_journey_id, i = r ? { id: r } : this._neighborJourney(e), a = this._selectedVehicleId ?? n?.vehicle_id, o = this.hass?.callApi;
-		if (t && i && o && !this._journeyActionRunning && !this._syncRunning) {
+		if (t && i && o && !this._journeyActionRunning && !this._journeyMatchingRunning && !this._syncRunning) {
 			this._journeyActionRunning = !0, this._journeyActionError = !1;
 			try {
 				let e = await o.call(this.hass, "POST", "tourmetry/journeys/merge", { journey_ids: [t, i.id] });
@@ -36311,7 +36465,7 @@ var _X = he`
 	}
 	async _splitJourney() {
 		let e = this._selectedJourneyId, t = this._selectedVehicleId ?? this._journeyDetail?.vehicle_id, n = this.hass?.callApi;
-		if (e && n && !this._journeyActionRunning && !this._syncRunning) {
+		if (!(!e || !n || this._journeyActionRunning || this._journeyMatchingRunning || this._syncRunning)) {
 			this._journeyActionRunning = !0, this._journeyActionError = !1;
 			try {
 				let r = await n.call(this.hass, "POST", `tourmetry/journeys/${encodeURIComponent(e)}/split`);
@@ -36333,7 +36487,7 @@ var _X = he`
 	}
 	async _splitLeg(e, t) {
 		let n = this._selectedJourneyId, r = this._selectedVehicleId ?? this._journeyDetail?.vehicle_id, i = this.hass?.callApi;
-		if (!n || !i || this._journeyActionRunning || this._syncRunning) return;
+		if (!n || !i || this._journeyActionRunning || this._journeyMatchingRunning || this._syncRunning) return;
 		let a = { leg_id: e };
 		if (t.stopId) a.stop_id = t.stopId;
 		else if (t.splitAt) a.split_at = t.splitAt;
@@ -36398,7 +36552,7 @@ var _X = he`
 		return this._imperial() ? `${this._formatNumber(e * .264172, 2)} gal` : `${this._formatNumber(e, 1)} l`;
 	}
 	_distanceSourceLabel(e) {
-		return e === "odometer" ? this.copy.tripSourceOdometer : e === "gps" ? this.copy.tripSourceGps : e === "mixed" ? this.copy.tripSourceMixed : this.copy.notAvailable;
+		return e === "odometer" ? this.copy.tripSourceOdometer : e === "matched" ? this.copy.tripSourceMatched : e === "gps" ? this.copy.tripSourceGps : e === "mixed" ? this.copy.tripSourceMixed : this.copy.notAvailable;
 	}
 	_formatTime(e) {
 		let t = new Date(e);
@@ -36509,8 +36663,29 @@ var _X = he`
         </div>
       ` : n?.id === e ? this._renderJourneyDetail(n) : j;
 	}
+	_matchingStatusText(e) {
+		let t = this.copy;
+		if (this._journeyMatchingRunning === !0) return {
+			text: t.matchingStatusRunning,
+			matched: !1
+		};
+		let n = e.matching, r = n?.legs_total ?? e.legs?.length ?? 0, i = n?.legs_matched ?? 0, a = this._providerLabel(n?.provider ?? this._matchingSettings?.provider);
+		return n?.all_matched === !0 || n?.status === "matched" ? {
+			text: t.matchingStatusMatched(a),
+			matched: !0
+		} : i > 0 || n?.status === "partial" ? {
+			text: t.matchingStatusPartial(i, r),
+			matched: i > 0
+		} : n?.status === "stale" ? {
+			text: t.matchingStatusStale,
+			matched: !1
+		} : {
+			text: t.matchingStatusGps,
+			matched: !1
+		};
+	}
 	_renderJourneyDetail(e) {
-		let t = this.copy, n = e.previous_journey_id ?? this._neighborJourney(-1)?.id ?? null, r = e.next_journey_id ?? this._neighborJourney(1)?.id ?? null, i = [...e.legs ?? []].sort((e, t) => e.start.localeCompare(t.start)), a = e.stops ?? [], o = [...new Set(e.quality ?? [])].map((e) => t.tripQualityLabels[e] ?? e), s = this._journeyShowsElectric(e), c = this._journeyShowsFuel(e), l = this._journeyActionRunning === !0 || this._syncRunning === !0, u = n !== null || r !== null, d = e.merged === !0 || i.length > 1;
+		let t = this.copy, n = e.previous_journey_id ?? this._neighborJourney(-1)?.id ?? null, r = e.next_journey_id ?? this._neighborJourney(1)?.id ?? null, i = [...e.legs ?? []].sort((e, t) => e.start.localeCompare(t.start)), a = e.stops ?? [], o = [...new Set(e.quality ?? [])].map((e) => t.tripQualityLabels[e] ?? e), s = this._journeyShowsElectric(e), c = this._journeyShowsFuel(e), l = this._journeyActionRunning === !0 || this._journeyMatchingRunning === !0 || this._syncRunning === !0, u = n !== null || r !== null, d = e.merged === !0 || i.length > 1, f = this._matchingReady(), p = this._matchingStatusText(e), m = [...new Set(this._journeyMatchingErrors ?? [])].filter((e) => e.length > 0), h = e.matching?.all_matched === !0;
 		return A`
       <div class="trip-detail">
         ${this._journeyActionRunning === !0 ? A`<p class="trips-status">${t.tripActionRunning}</p>` : j}
@@ -36562,6 +36737,30 @@ var _X = he`
                       </button>
                     ` : j}
               </div>
+            ` : j}
+        ${f ? A`
+              <div class="matching-bar">
+                <div class="matching-info">
+                  <span class="matching-title">${t.matchingTitle}</span>
+                  <span
+                    class="matching-status ${p.matched ? "matched" : ""}"
+                    >${p.text}</span
+                  >
+                </div>
+                <button
+                  class="ghost-button small-button"
+                  type="button"
+                  ?disabled=${l}
+                  @click=${() => void this._matchJourney()}
+                >
+                  ${this._journeyMatchingRunning === !0 ? t.matchingStatusRunning : h ? t.matchingRematchButton : t.matchingButton}
+                </button>
+              </div>
+              ${m.length > 0 ? A`
+                    <ul class="matching-errors">
+                      ${m.map((e) => A`<li>${this._matchErrorText(e)}</li>`)}
+                    </ul>
+                  ` : j}
             ` : j}
 
         <div class="metric-grid">
@@ -36771,14 +36970,25 @@ var _X = he`
 		if (!e) return;
 		let t = [...e.legs ?? []].sort((e, t) => e.start.localeCompare(t.start)), n = [];
 		t.forEach((e, t) => {
-			let r = [];
-			for (let t of e.track ?? []) if (Array.isArray(t) && t.length >= 3) {
-				let e = Number(t[1]), n = Number(t[2]);
-				Number.isFinite(e) && Number.isFinite(n) && r.push([n, e]);
+			let r = [], i = "gps";
+			if (e.matching?.status === "matched") {
+				let t = [];
+				for (let n of e.matching.geometry ?? []) if (Array.isArray(n) && n.length >= 2) {
+					let e = Number(n[0]), r = Number(n[1]);
+					Number.isFinite(e) && Number.isFinite(r) && t.push([r, e]);
+				}
+				t.length >= 2 && (r = t, i = "matched");
+			}
+			if (r.length < 2) {
+				for (let t of e.track ?? []) if (Array.isArray(t) && t.length >= 3) {
+					let e = Number(t[1]), n = Number(t[2]);
+					Number.isFinite(e) && Number.isFinite(n) && r.push([n, e]);
+				}
 			}
 			r.length >= 2 && n.push({
 				coordinates: r,
-				color: dX[t % dX.length]
+				color: fX[t % fX.length],
+				source: i
 			});
 		});
 		let r = [];
@@ -36824,34 +37034,37 @@ var _X = he`
 		};
 	}
 	_renderMap() {
-		let e = this.copy, t = this._journeys ?? [], n = this._mapJourney, r = this._mapLoading === !0 || this._journeysLoading === !0 && !n, i = this._buildMapData(n), a = new Set((i?.markers ?? []).map((e) => e.icon)), o = [];
-		return (i?.lines.length ?? 0) > 0 && o.push({
-			key: "route",
+		let e = this.copy, t = this._journeys ?? [], n = this._mapJourney, r = this._mapLoading === !0 || this._journeysLoading === !0 && !n, i = this._buildMapData(n), a = new Set((i?.markers ?? []).map((e) => e.icon)), o = [], s = new Set((i?.lines ?? []).map((e) => e.source ?? "gps"));
+		return s.has("matched") && o.push({
+			key: "route-matched",
+			label: e.mapLegendMatched
+		}), s.has("gps") && o.push({
+			key: "route-gps",
 			label: e.mapLegendGps
 		}), a.has("start") && o.push({
 			key: "start",
 			label: e.mapStart,
-			icon: yX
+			icon: bX
 		}), a.has("end") && o.push({
 			key: "end",
 			label: e.mapEnd,
-			icon: bX
+			icon: xX
 		}), a.has("charging") && o.push({
 			key: "charging",
 			label: e.tripStopCharging,
-			icon: xX
+			icon: SX
 		}), a.has("refueling") && o.push({
 			key: "refueling",
 			label: e.tripStopRefueling,
-			icon: SX
+			icon: CX
 		}), a.has("charging_refueling") && o.push({
 			key: "charging_refueling",
 			label: e.tripStopBoth,
-			icon: xX
+			icon: SX
 		}), a.has("stop") && o.push({
 			key: "stop",
 			label: e.tripStopLabel,
-			icon: CX
+			icon: wX
 		}), A`
       <div class="map-wrap">
         <div class="map-frame ${this._mapExpanded === !0 ? "expanded" : ""}">
@@ -36869,7 +37082,7 @@ var _X = he`
             aria-pressed=${this._mapExpanded === !0 ? "true" : "false"}
             @click=${() => void this._toggleMapFullscreen()}
           >
-            ${this._mapExpanded === !0 ? vX : _X}
+            ${this._mapExpanded === !0 ? yX : vX}
           </button>
           ${r ? A`<div class="map-chip">${e.mapLoading}</div>` : j}
           ${!n && !r ? A`
@@ -36887,7 +37100,9 @@ var _X = he`
               <div class="map-legend">
                 ${o.map((e) => A`
                     <span class="map-legend-item">
-                      ${e.key === "route" ? A`<span class="map-legend-line"></span>` : A`<span
+                      ${e.key.startsWith("route") ? A`<span
+                            class="map-legend-line ${e.key === "route-gps" ? "raw" : "matched"}"
+                          ></span>` : A`<span
                             class="map-legend-icon ${e.key}"
                             aria-hidden="true"
                             >${e.icon}</span
@@ -36901,7 +37116,7 @@ var _X = he`
     `;
 	}
 	_renderJourneys() {
-		let e = this.copy, t = this._selectedVehicleId, n = this._journeys ?? [], r = this._syncRunning === !0 || this._journeyActionRunning === !0, i = this._selectedJourneyId !== void 0 && n.some((e) => e.id === this._selectedJourneyId), a = A`
+		let e = this.copy, t = this._selectedVehicleId, n = this._journeys ?? [], r = this._syncRunning === !0 || this._journeyActionRunning === !0 || this._journeyMatchingRunning === !0, i = this._selectedJourneyId !== void 0 && n.some((e) => e.id === this._selectedJourneyId), a = A`
       <div class="trips-head">
         <p>${e.tripsHint}</p>
         ${t ? A`
@@ -37089,7 +37304,7 @@ var _X = he`
                     title=${e.menuLabel}
                     @click=${this._handleMenuClick}
                   >
-                    ${mX}
+                    ${hX}
                   </button>
                 ` : j}
             <a
@@ -37098,7 +37313,7 @@ var _X = he`
               target="_blank"
               rel="noopener noreferrer"
             >
-              ${pX}
+              ${mX}
               <span class="wordmark">Tour<strong>Metry</strong></span>
             </a>
           </div>
@@ -37125,7 +37340,7 @@ var _X = he`
               <div class="trips-card-head">
                 <div class="card-heading">
                   <span class="card-icon next-icon" aria-hidden="true">
-                    ${hX}
+                    ${gX}
                   </span>
                   <h2>${e.tripsTitle}</h2>
                 </div>
@@ -37144,7 +37359,7 @@ var _X = he`
             <article class="card wide-card">
               <div class="card-heading">
                 <span class="card-icon system-icon" aria-hidden="true">
-                  ${gX}
+                  ${_X}
                 </span>
                 <h2>${e.systemTitle}</h2>
               </div>
@@ -37187,5 +37402,5 @@ var _X = he`
     `;
 	}
 };
-customElements.get("tourmetry-panel") || customElements.define("tourmetry-panel", wX);
-export { wX as TourmetryPanel };
+customElements.get("tourmetry-panel") || customElements.define("tourmetry-panel", TX);
+export { TX as TourmetryPanel };

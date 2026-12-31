@@ -113,6 +113,14 @@
   "options": {
     "step": {
       "init": {
+        "title": "TourMetry settings",
+        "description": "Choose which TourMetry settings you want to change.",
+        "menu_options": {
+          "map": "Map display",
+          "matching": "Map matching"
+        }
+      },
+      "map": {
         "title": "Map settings",
         "description": "Choose the map style for the TourMetry panel. The built-in presets use OpenFreeMap with OpenStreetMap data and automatically show the required attribution on the map. For a self-hosted or custom style, enter its style URL and attribution.",
         "data": {
@@ -125,11 +133,38 @@
           "map_custom_style_url": "Only used for the custom style. Full address of a MapLibre style JSON.",
           "map_custom_attribution": "Only used for the custom style. Shown on the map and must include the required map data attribution if the style does not already contain it."
         }
+      },
+      "matching": {
+        "title": "Map matching",
+        "description": "Optionally snap raw GPS tracks of a selected trip to roads with a self-hosted Valhalla or OSRM instance. Matching is off by default, runs only for the selected trip and keeps the raw track as fallback. Enter the base address of your instance as reached through your reverse proxy, without the matching API path.",
+        "data": {
+          "matching_enabled": "Enable map matching",
+          "matching_provider": "Provider",
+          "matching_url": "Base URL (optional while disabled)",
+          "matching_username": "Basic Auth username (optional)",
+          "matching_password": "Basic Auth password (optional)",
+          "matching_verify_ssl": "Verify SSL certificate",
+          "matching_trigger": "Trigger"
+        },
+        "data_description": {
+          "matching_enabled": "No requests are sent while this is off. Cached matches are ignored while matching is disabled.",
+          "matching_provider": "Valhalla or OSRM, self-hosted behind your reverse proxy.",
+          "matching_url": "Base address including scheme and optional port or path prefix. Do not embed credentials in the URL.",
+          "matching_username": "Only needed when Basic Auth is enabled on your reverse proxy. Leave empty to disable authentication.",
+          "matching_password": "Leave empty to keep the stored password. Clear the username to remove Basic Auth.",
+          "matching_verify_ssl": "Disable only for a local HTTPS instance with a self-signed certificate or an untrusted internal CA.",
+          "matching_trigger": "Manual matching only, or automatically for the selected trip when it is opened."
+        }
       }
     },
     "error": {
       "invalid_custom_url": "Enter a valid custom style URL.",
-      "invalid_map_style": "Select a valid map style."
+      "invalid_map_style": "Select a valid map style.",
+      "invalid_matching_provider": "Select a valid map matching provider.",
+      "invalid_matching_trigger": "Select a valid map matching trigger.",
+      "invalid_matching_url": "Enter a valid base URL without embedded credentials, query or fragment.",
+      "matching_url_required": "Enter a base URL to enable map matching.",
+      "matching_password_required": "Enter a Basic Auth password for the configured username."
     }
   },
   "selector": {
@@ -148,6 +183,18 @@
         "openfreemap_dark": "OpenFreeMap Dark",
         "openfreemap_fiord": "OpenFreeMap Fiord",
         "custom": "Custom style URL"
+      }
+    },
+    "matching_provider": {
+      "options": {
+        "valhalla": "Valhalla",
+        "osrm": "OSRM"
+      }
+    },
+    "matching_trigger": {
+      "options": {
+        "manual": "Manual",
+        "on_open": "When opening a trip"
       }
     }
   }

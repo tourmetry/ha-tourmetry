@@ -32,6 +32,7 @@ from custom_components.tourmetry.trip_engine import (
     TimedValue,
     TrackPoint,
     apply_leg_splits,
+    apply_matched_distance,
     build_leg,
     build_stop,
     compact_track,
@@ -598,3 +599,35 @@ def test_build_leg_ice_and_phev_consumption() -> None:
     assert phev["electric_consumption_kwh_100km"] == 36.0
     assert phev["fuel_consumed_l"] == 2.0
     assert phev["fuel_consumption_l_100km"] == 20.0
+
+
+def test_apply_matched_distance_recalculates_phev_and_respects_odometer() -> None:
+    leg = {
+        "distance_m": 2000.0,
+        "distance_source": "gps",
+        "raw_distance_m": 2000.0,
+        "electric_energy_kwh": 3.6,
+        "electric_consumption_kwh_100km": 180.0,
+        "fuel_consumed_l": 2.0,
+        "fuel_consumption_l_100km": 100.0,
+        "quality": ["gps_distance_fallback", "level_missing"],
+    }
+
+    matched = apply_matched_distance(leg, 3000.0)
+    assert matched["distance_m"] == 3000.0
+    assert matched["distance_source"] == "matched"
+    assert matched["raw_distance_m"] == 2000.0
+    assert matched["electric_energy_kwh"] == 3.6
+    assert matched["electric_consumption_kwh_100km"] == 120.0
+    assert matched["fuel_consumed_l"] == 2.0
+    assert matched["fuel_consumption_l_100km"] == 66.7
+    assert matched["quality"] == ["level_missing"]
+    assert leg["distance_m"] == 2000.0
+    assert leg["distance_source"] == "gps"
+
+    odometer = {**leg, "distance_m": 2100.0, "distance_source": "odometer"}
+    unchanged = apply_matched_distance(odometer, 3000.0)
+    assert unchanged == odometer
+
+    invalid = apply_matched_distance(leg, 0.0)
+    assert invalid == leg

@@ -13,6 +13,7 @@ import voluptuous as vol
 from custom_components.tourmetry import config_flow as config_flow_module
 from custom_components.tourmetry.config_flow import (
     TourmetryConfigFlow,
+    TourmetryOptionsFlow,
     VehicleSubentryFlow,
 )
 from custom_components.tourmetry.const import (
@@ -20,6 +21,14 @@ from custom_components.tourmetry.const import (
     CONF_DATABASE,
     CONF_ENTITY_BINDINGS,
     CONF_FUEL_LEVEL_ENTITY_ID,
+    CONF_MAP_STYLE,
+    CONF_MATCHING_ENABLED,
+    CONF_MATCHING_PASSWORD,
+    CONF_MATCHING_PROVIDER,
+    CONF_MATCHING_TRIGGER,
+    CONF_MATCHING_URL,
+    CONF_MATCHING_USERNAME,
+    CONF_MATCHING_VERIFY_SSL,
     CONF_NAME,
     CONF_ODOMETER_ENTITY_ID,
     CONF_PASSWORD,
@@ -754,3 +763,170 @@ def test_vehicle_schemas_hide_unused_fields_and_mark_required() -> None:
         assert (CONF_USABLE_BATTERY_KWH in markers) is has_battery
         assert (CONF_FUEL_LEVEL_ENTITY_ID in markers) is has_tank
         assert (CONF_TANK_CAPACITY_L in markers) is has_tank
+
+
+# ---------------------------------------------------------------------------
+# Integration options flow
+
+
+def _options_flow(options: dict[str, Any] | None = None) -> TourmetryOptionsFlow:
+    flow = TourmetryOptionsFlow()
+    flow.config_entry = SimpleNamespace(options=dict(options or {}))
+    return flow
+
+
+def _matching_input(**overrides: Any) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        CONF_MATCHING_ENABLED: True,
+        CONF_MATCHING_PROVIDER: "valhalla",
+        CONF_MATCHING_URL: "https://valhalla.example.test/prefix/",
+        CONF_MATCHING_USERNAME: "tourmetry",
+        CONF_MATCHING_PASSWORD: "secret",
+        CONF_MATCHING_VERIFY_SSL: False,
+        CONF_MATCHING_TRIGGER: "on_open",
+    }
+    data.update(overrides)
+    return data
+
+
+def test_options_menu_and_matching_defaults() -> None:
+    flow = _options_flow()
+
+    menu = asyncio.run(flow.async_step_init())
+    assert menu == {
+        "type": "menu",
+        "step_id": "init",
+        "menu_options": ["map", "matching"],
+        "description_placeholders": {},
+    }
+
+    form = asyncio.run(flow.async_step_matching())
+    assert form["type"] == "form"
+    assert form["step_id"] == "matching"
+    schema = form["data_schema"].schema
+    defaults = {
+        str(key): key.default()
+        for key in schema
+        if callable(getattr(key, "default", None))
+    }
+    assert defaults[CONF_MATCHING_ENABLED] is False
+    assert defaults[CONF_MATCHING_PROVIDER] == "valhalla"
+    assert defaults[CONF_MATCHING_TRIGGER] == "manual"
+    assert defaults[CONF_MATCHING_VERIFY_SSL] is True
+    assert defaults[CONF_MATCHING_URL] == ""
+    assert defaults[CONF_MATCHING_PASSWORD] == ""
+
+
+def test_options_matching_saves_normalized_config_without_losing_map_options() -> None:
+    flow = _options_flow({CONF_MAP_STYLE: "openfreemap_dark"})
+
+    result = asyncio.run(flow.async_step_matching(_matching_input()))
+
+    assert result["type"] == "create_entry"
+    assert result["data"] == {
+        CONF_MAP_STYLE: "openfreemap_dark",
+        CONF_MATCHING_ENABLED: True,
+        CONF_MATCHING_PROVIDER: "valhalla",
+        CONF_MATCHING_URL: "https://valhalla.example.test/prefix",
+        CONF_MATCHING_USERNAME: "tourmetry",
+        CONF_MATCHING_PASSWORD: "secret",
+        CONF_MATCHING_VERIFY_SSL: False,
+        CONF_MATCHING_TRIGGER: "on_open",
+    }
+
+
+def test_options_matching_preserves_or_clears_basic_auth() -> None:
+    existing = {
+        CONF_MATCHING_ENABLED: True,
+        CONF_MATCHING_PROVIDER: "valhalla",
+        CONF_MATCHING_URL: "https://valhalla.example.test",
+        CONF_MATCHING_USERNAME: "tourmetry",
+        CONF_MATCHING_PASSWORD: "stored-secret",
+        CONF_MATCHING_VERIFY_SSL: True,
+        CONF_MATCHING_TRIGGER: "manual",
+    }
+    flow = _options_flow(existing)
+    keep_password = _matching_input()
+    keep_password[CONF_MATCHING_PASSWORD] = ""
+    result = asyncio.run(flow.async_step_matching(keep_password))
+    assert result["type"] == "create_entry"
+    assert result["data"][CONF_MATCHING_PASSWORD] == "stored-secret"
+
+    flow = _options_flow(existing)
+    clear_auth = _matching_input()
+    clear_auth.update(
+        {
+            CONF_MATCHING_ENABLED: False,
+            CONF_MATCHING_URL: "",
+            CONF_MATCHING_USERNAME: "",
+            CONF_MATCHING_PASSWORD: "",
+        }
+    )
+    cleared = asyncio.run(flow.async_step_matching(clear_auth))
+    assert cleared["type"] == "create_entry"
+    assert cleared["data"][CONF_MATCHING_ENABLED] is False
+    assert cleared["data"][CONF_MATCHING_USERNAME] == ""
+    assert cleared["data"][CONF_MATCHING_PASSWORD] == ""
+
+
+def test_options_matching_validation_errors() -> None:
+    cases = (
+        ({"enabled": True, "url": ""}, CONF_MATCHING_URL, "matching_url_required"),
+        (
+            {"url": "https://user:pass@valhalla.example.test"},
+            CONF_MATCHING_URL,
+            "invalid_matching_url",
+        ),
+        (
+            {"enabled": False, "url": "not-a-url"},
+            CONF_MATCHING_URL,
+            "invalid_matching_url",
+        ),
+        (
+            {"enabled": True, "url": "https://valhalla.example.test", "password": ""},
+            CONF_MATCHING_PASSWORD,
+            "matching_password_required",
+        ),
+        (
+            {"provider": "mapbox"},
+            CONF_MATCHING_PROVIDER,
+            "invalid_matching_provider",
+        ),
+        (
+            {"trigger": "always"},
+            CONF_MATCHING_TRIGGER,
+            "invalid_matching_trigger",
+        ),
+    )
+    for overrides, field, code in cases:
+        payload = _matching_input()
+        payload.update(
+            {
+                CONF_MATCHING_ENABLED: overrides.get("enabled", True),
+                CONF_MATCHING_URL: overrides.get(
+                    "url", "https://valhalla.example.test"
+                ),
+                CONF_MATCHING_PASSWORD: overrides.get("password", "secret"),
+                CONF_MATCHING_PROVIDER: overrides.get("provider", "valhalla"),
+                CONF_MATCHING_TRIGGER: overrides.get("trigger", "on_open"),
+            }
+        )
+        result = asyncio.run(_options_flow().async_step_matching(payload))
+        assert result["type"] == "form"
+        assert result["errors"][field] == code
+
+
+def test_options_map_step_still_creates_entry() -> None:
+    flow = _options_flow({CONF_MATCHING_ENABLED: True})
+    result = asyncio.run(
+        flow.async_step_map(
+            {
+                CONF_MAP_STYLE: "openfreemap_dark",
+                "map_custom_style_url": "",
+                "map_custom_attribution": "",
+            }
+        )
+    )
+    assert result["type"] == "create_entry"
+    assert result["data"][CONF_MAP_STYLE] == "openfreemap_dark"
+    assert result["data"][CONF_MATCHING_ENABLED] is True

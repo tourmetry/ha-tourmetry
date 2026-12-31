@@ -62,6 +62,7 @@ export interface TripMapMarkerData {
 export interface TripMapRouteLine {
   coordinates: [number, number][];
   color: string;
+  source?: "matched" | "gps";
 }
 
 export interface TripMapData {

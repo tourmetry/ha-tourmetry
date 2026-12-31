@@ -22,9 +22,13 @@ from .influx import InfluxError
 from .manager import (
     JourneyNotFoundError,
     JourneyOperationError,
+    MatchingDisabledError,
+    MatchingInProgressError,
+    MatchingNotConfiguredError,
     TourmetryManager,
     VehicleNotFoundError,
 )
+from .map_matching import resolve_matching_settings
 from .map_settings import resolve_map_settings
 from .models import EntityBinding
 
@@ -60,11 +64,16 @@ class TourmetrySettingsView(HomeAssistantView):
     requires_auth = True
 
     async def get(self, request: Any) -> Any:
-        """Return resolved map style settings."""
+        """Return resolved map and map matching settings without secrets."""
         hass = request.app["hass"]
         entries = hass.config_entries.async_entries(DOMAIN)
         options = entries[0].options if entries else {}
-        return self.json({"map": resolve_map_settings(options)})
+        return self.json(
+            {
+                "map": resolve_map_settings(options),
+                "matching": resolve_matching_settings(options),
+            }
+        )
 
 
 class TourmetryVehiclesView(HomeAssistantView):
@@ -229,6 +238,47 @@ class TourmetryJourneyDetailView(HomeAssistantView):
                 return self.json(manager.get_journey(journey_id))
             except JourneyNotFoundError:
                 continue
+        return self.json({"error": "journey_not_found"}, status_code=404)
+
+
+class TourmetryJourneyMatchView(HomeAssistantView):
+    """Map-match the legs of one journey through the configured provider."""
+
+    url = "/api/tourmetry/journeys/{journey_id}/match"
+    name = "api:tourmetry:journey_match"
+    requires_auth = True
+
+    async def post(self, request: Any, journey_id: str) -> Any:
+        """Run map matching for the selected journey."""
+        hass = request.app["hass"]
+        try:
+            payload = await request.json()
+        except Exception:
+            return self.json({"error": "invalid_json"}, status_code=400)
+        if not isinstance(payload, dict):
+            return self.json({"error": "invalid_body"}, status_code=400)
+        force = payload.get("force", False)
+        if not isinstance(force, bool):
+            return self.json({"error": "invalid_force"}, status_code=400)
+
+        for entry in hass.config_entries.async_entries(DOMAIN):
+            manager = _manager_for_entry(entry)
+            if manager is None:
+                continue
+            try:
+                result = await manager.async_match_journey(journey_id, force=force)
+            except JourneyNotFoundError:
+                continue
+            except MatchingDisabledError:
+                return self.json({"error": "matching_disabled"}, status_code=400)
+            except MatchingNotConfiguredError:
+                return self.json({"error": "matching_not_configured"}, status_code=400)
+            except MatchingInProgressError:
+                return self.json({"error": "matching_in_progress"}, status_code=409)
+            except JourneyOperationError as err:
+                return self.json({"error": str(err)}, status_code=400)
+            return self.json(result)
+
         return self.json({"error": "journey_not_found"}, status_code=404)
 
 

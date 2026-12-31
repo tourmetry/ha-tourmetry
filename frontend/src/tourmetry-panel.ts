@@ -102,6 +102,27 @@ interface JourneyStop {
   charging_power_kw?: number | null;
 }
 
+interface LegMatching {
+  status?: string;
+  provider?: string;
+  matched_at?: string | null;
+  distance_m?: number | null;
+  used_for_distance?: boolean;
+  geometry?: [number, number][];
+}
+
+interface JourneyMatching {
+  status?: string;
+  enabled?: boolean;
+  configured?: boolean;
+  provider?: string;
+  trigger?: string;
+  legs_total?: number;
+  legs_matched?: number;
+  needs_match?: boolean;
+  all_matched?: boolean;
+}
+
 interface JourneyLeg {
   id: string;
   start: string;
@@ -121,6 +142,7 @@ interface JourneyLeg {
   track?: [string, number, number][];
   start_point?: [number, number];
   end_point?: [number, number];
+  matching?: LegMatching;
 }
 
 interface Journey {
@@ -143,6 +165,7 @@ interface Journey {
   fuel_estimated?: boolean;
   quality?: string[];
   merged?: boolean;
+  matching?: JourneyMatching;
   stops?: JourneyStop[];
   legs?: JourneyLeg[];
   previous_journey_id?: string | null;
@@ -189,8 +212,31 @@ interface MapSettings {
   preset?: boolean;
 }
 
+interface MatchingSettings {
+  enabled?: boolean;
+  configured?: boolean;
+  provider?: string;
+  trigger?: string;
+}
+
 interface SettingsResponse {
   map?: MapSettings;
+  matching?: MatchingSettings;
+  error?: string;
+}
+
+interface MatchLegResult {
+  leg_id?: string;
+  status?: string;
+  error?: string | null;
+}
+
+interface MatchResponse {
+  journey?: JourneyDetailResponse;
+  result?: {
+    status?: string;
+    legs?: MatchLegResult[];
+  };
   error?: string;
 }
 
@@ -245,6 +291,7 @@ interface Copy {
   mapLoading: string;
   mapEmpty: string;
   mapFallback: string;
+  mapLegendMatched: string;
   mapLegendGps: string;
   mapExpand: string;
   mapCollapse: string;
@@ -263,8 +310,19 @@ interface Copy {
   tripLegLabel: (index: number) => string;
   tripStopLabel: string;
   tripSourceOdometer: string;
+  tripSourceMatched: string;
   tripSourceGps: string;
   tripSourceMixed: string;
+  matchingTitle: string;
+  matchingStatusMatched: (provider: string) => string;
+  matchingStatusPartial: (matched: number, total: number) => string;
+  matchingStatusGps: string;
+  matchingStatusStale: string;
+  matchingStatusRunning: string;
+  matchingButton: string;
+  matchingRematchButton: string;
+  matchingErrors: Record<string, string>;
+  matchingErrorGeneric: string;
   tripEstimated: string;
   tripMergePrevious: string;
   tripMergeNext: string;
@@ -296,7 +354,7 @@ interface Copy {
 }
 
 const REPOSITORY_URL = "https://github.com/tourmetry/ha-tourmetry";
-const DEFAULT_VERSION = "0.4.3";
+const DEFAULT_VERSION = "0.5.0";
 const JOURNEY_PAGE_SIZE = 20;
 const JOURNEY_MAX_PAGE_SIZE = 200;
 const STOP_NOTABLE_MIN_DURATION_S = 240;
@@ -306,6 +364,12 @@ const DEFAULT_MAP_SETTINGS: MapSettings = {
   attribution: "OpenFreeMap · © OpenMapTiles · Data from OpenStreetMap",
   provider: "openfreemap",
   preset: true,
+};
+const DEFAULT_MATCHING_SETTINGS: MatchingSettings = {
+  enabled: false,
+  configured: false,
+  provider: "valhalla",
+  trigger: "manual",
 };
 const ROUTE_COLORS = ["#0f9f8f", "#2f6fed", "#d97706", "#7c3aed", "#db2777", "#0891b2"];
 
@@ -390,7 +454,8 @@ const COPY: Record<Language, Copy> = {
     mapEmpty: "Noch keine Fahrt zum Anzeigen.",
     mapFallback:
       "Kartenhintergrund nicht verfügbar – Route wird ohne Kacheln angezeigt.",
-    mapLegendGps: "GPS-Track",
+    mapLegendMatched: "Gematchte Route",
+    mapLegendGps: "GPS-Track (Rohdaten)",
     mapExpand: "Karte im Vollbild öffnen",
     mapCollapse: "Vollbild schließen",
     vehicleSelectorLabel: "Fahrzeug auswählen",
@@ -408,8 +473,45 @@ const COPY: Record<Language, Copy> = {
     tripLegLabel: (index) => `Etappe ${index}`,
     tripStopLabel: "Stopp",
     tripSourceOdometer: "Kilometerstand",
+    tripSourceMatched: "Map Matching",
     tripSourceGps: "GPS-Track",
     tripSourceMixed: "Gemischt",
+    matchingTitle: "Map Matching",
+    matchingStatusMatched: (provider) => `Route: gematcht (${provider})`,
+    matchingStatusPartial: (matched, total) =>
+      `Route: ${matched} von ${total} Etappen gematcht`,
+    matchingStatusGps: "Route: Rohdaten (GPS)",
+    matchingStatusStale: "Route: Match veraltet",
+    matchingStatusRunning: "Route wird gematcht …",
+    matchingButton: "Route matchen",
+    matchingRematchButton: "Route neu matchen",
+    matchingErrors: {
+      auth_failed:
+        "Authentifizierung am Matching-Dienst fehlgeschlagen. Prüfe Benutzername und Passwort.",
+      connection_failed:
+        "Matching-Dienst nicht erreichbar. Prüfe URL, Netzwerk und Reverse Proxy.",
+      timeout: "Matching-Dienst hat nicht rechtzeitig geantwortet.",
+      rate_limited:
+        "Matching-Dienst hat das Rate-Limit erreicht. Versuche es später erneut.",
+      invalid_response:
+        "Matching-Dienst hat eine ungültige Antwort geliefert.",
+      implausible_result:
+        "Das Matching-Ergebnis war unplausibel und wurde verworfen. Die Rohroute bleibt sichtbar.",
+      provider_error:
+        "Matching-Dienst konnte die Route nicht verarbeiten. Die Rohroute bleibt sichtbar.",
+      insufficient_track:
+        "Der Track hat zu wenige gültige Punkte für ein Matching.",
+      invalid_track: "Der Track konnte nicht verarbeitet werden.",
+      track_changed:
+        "Der Track hat sich während des Matchings geändert. Bitte erneut matchen.",
+      matching_disabled: "Map Matching ist deaktiviert.",
+      matching_not_configured:
+        "Map Matching ist nicht vollständig konfiguriert. Prüfe die Integrationsoptionen.",
+      matching_in_progress:
+        "Für diese Fahrt läuft bereits ein Matching. Bitte kurz warten.",
+    },
+    matchingErrorGeneric:
+      "Route konnte nicht gematcht werden. Die Rohroute bleibt sichtbar.",
     tripEstimated: "aus Füllstand × Kapazität",
     tripMergePrevious: "Mit vorheriger Fahrt verbinden",
     tripMergeNext: "Mit nächster Fahrt verbinden",
@@ -446,7 +548,7 @@ const COPY: Record<Language, Copy> = {
     },
     notAvailable: "–",
     repoLink: "Projekt auf GitHub",
-    footer: "M3 · Karte & Routen · Mit Sorgfalt für Home Assistant gebaut",
+    footer: "M3.2 · Karte, Routen & Matching · Mit Sorgfalt für Home Assistant gebaut",
     privacyNote: "Keine Telemetrie. Deine Standortdaten bleiben in deiner Installation.",
   },
   en: {
@@ -527,7 +629,8 @@ const COPY: Record<Language, Copy> = {
     mapLoading: "Loading route …",
     mapEmpty: "No trip to display yet.",
     mapFallback: "Map background unavailable – showing route without tiles.",
-    mapLegendGps: "GPS track",
+    mapLegendMatched: "Matched route",
+    mapLegendGps: "GPS track (raw)",
     mapExpand: "Open map in fullscreen",
     mapCollapse: "Close fullscreen",
     vehicleSelectorLabel: "Select vehicle",
@@ -545,8 +648,45 @@ const COPY: Record<Language, Copy> = {
     tripLegLabel: (index) => `Leg ${index}`,
     tripStopLabel: "Stop",
     tripSourceOdometer: "Odometer",
+    tripSourceMatched: "Map matching",
     tripSourceGps: "GPS track",
     tripSourceMixed: "Mixed",
+    matchingTitle: "Map matching",
+    matchingStatusMatched: (provider) => `Route: matched (${provider})`,
+    matchingStatusPartial: (matched, total) =>
+      `Route: ${matched} of ${total} legs matched`,
+    matchingStatusGps: "Route: raw data (GPS)",
+    matchingStatusStale: "Route: match outdated",
+    matchingStatusRunning: "Matching route …",
+    matchingButton: "Match route",
+    matchingRematchButton: "Re-match route",
+    matchingErrors: {
+      auth_failed:
+        "Authentication with the matching service failed. Check username and password.",
+      connection_failed:
+        "Matching service unreachable. Check URL, network and reverse proxy.",
+      timeout: "Matching service did not respond in time.",
+      rate_limited:
+        "Matching service rate limit reached. Try again later.",
+      invalid_response:
+        "Matching service returned an invalid response.",
+      implausible_result:
+        "The matching result was implausible and was discarded. The raw route stays visible.",
+      provider_error:
+        "Matching service could not process the route. The raw route stays visible.",
+      insufficient_track:
+        "The track has too few valid points for matching.",
+      invalid_track: "The track could not be processed.",
+      track_changed:
+        "The track changed while matching. Please match again.",
+      matching_disabled: "Map matching is disabled.",
+      matching_not_configured:
+        "Map matching is not fully configured. Check the integration options.",
+      matching_in_progress:
+        "A match is already running for this trip. Please wait a moment.",
+    },
+    matchingErrorGeneric:
+      "Could not match the route. The raw route stays visible.",
     tripEstimated: "from level × capacity",
     tripMergePrevious: "Merge with previous trip",
     tripMergeNext: "Merge with next trip",
@@ -582,7 +722,7 @@ const COPY: Record<Language, Copy> = {
     },
     notAvailable: "–",
     repoLink: "Project on GitHub",
-    footer: "M3 · map & routes · built with care for Home Assistant",
+    footer: "M3.2 · map, routes & matching · built with care for Home Assistant",
     privacyNote: "No telemetry. Your location data stays in your installation.",
   },
 };
@@ -706,9 +846,12 @@ export class TourmetryPanel extends LitElement {
     _journeyDetailError: { state: true },
     _journeyActionRunning: { state: true },
     _journeyActionError: { state: true },
+    _journeyMatchingRunning: { state: true },
+    _journeyMatchingErrors: { state: true },
     _splitPointLegId: { state: true },
     _splitPointValue: { state: true },
     _mapSettings: { state: true },
+    _matchingSettings: { state: true },
     _mapJourney: { state: true },
     _mapLoading: { state: true },
     _mapFallback: { state: true },
@@ -735,9 +878,12 @@ export class TourmetryPanel extends LitElement {
   declare _journeyDetailError?: boolean;
   declare _journeyActionRunning?: boolean;
   declare _journeyActionError?: boolean;
+  declare _journeyMatchingRunning?: boolean;
+  declare _journeyMatchingErrors?: string[];
   declare _splitPointLegId?: string;
   declare _splitPointValue?: string;
   declare _mapSettings?: MapSettings;
+  declare _matchingSettings?: MatchingSettings;
   declare _mapJourney?: JourneyDetailResponse;
   declare _mapLoading?: boolean;
   declare _mapFallback?: boolean;
@@ -752,6 +898,31 @@ export class TourmetryPanel extends LitElement {
   private _tripMapContainer?: HTMLElement;
   private _appliedMapJourney?: JourneyDetailResponse;
   private readonly _autoSyncAttempted = new Set<string>();
+  private readonly _autoMatchAttempted = new Set<string>();
+
+  private _matchingReady(): boolean {
+    return (
+      this._matchingSettings?.enabled === true &&
+      this._matchingSettings?.configured === true
+    );
+  }
+
+  private _providerLabel(provider?: string): string {
+    if (provider === "valhalla") {
+      return "Valhalla";
+    }
+    if (provider === "osrm") {
+      return "OSRM";
+    }
+    return provider ?? "";
+  }
+
+  private _matchErrorText(code?: string | null): string {
+    if (!code) {
+      return this.copy.matchingErrorGeneric;
+    }
+    return this.copy.matchingErrors[code] ?? this.copy.matchingErrorGeneric;
+  }
 
   private readonly _handleKeydown = (event: KeyboardEvent): void => {
     if (event.key === "Escape" && this._mapExpanded === true) {
@@ -1518,6 +1689,56 @@ export class TourmetryPanel extends LitElement {
       flex-wrap: wrap;
       gap: 8px;
       margin-top: 12px;
+    }
+
+    .matching-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 12px;
+      margin-top: 12px;
+      padding: 10px 12px;
+      border: 1px solid var(--tm-border);
+      border-radius: 12px;
+      background: color-mix(
+        in srgb,
+        var(--primary-background-color, #f3f6f8) 55%,
+        transparent
+      );
+    }
+
+    .matching-info {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 10px;
+      min-width: 0;
+    }
+
+    .matching-title {
+      font-size: 0.82rem;
+      font-weight: 750;
+    }
+
+    .matching-status {
+      color: var(--tm-muted);
+      font-size: 0.8rem;
+    }
+
+    .matching-status.matched {
+      color: var(--tm-teal);
+      font-weight: 700;
+    }
+
+    .matching-errors {
+      margin: 8px 0 0;
+      padding: 9px 12px 9px 28px;
+      border: 1px solid rgba(179, 38, 30, 0.22);
+      border-radius: 12px;
+      background: rgba(179, 38, 30, 0.06);
+      color: var(--error-color, #b3261e);
+      font-size: 0.82rem;
     }
 
     .metric-grid {
@@ -2378,6 +2599,7 @@ export class TourmetryPanel extends LitElement {
     const callApi = this.hass?.callApi;
     if (typeof callApi !== "function") {
       this._mapSettings = { ...DEFAULT_MAP_SETTINGS };
+      this._matchingSettings = { ...DEFAULT_MATCHING_SETTINGS };
       return;
     }
     try {
@@ -2396,8 +2618,21 @@ export class TourmetryPanel extends LitElement {
       } else {
         this._mapSettings = { ...DEFAULT_MAP_SETTINGS };
       }
+      const matching = response?.matching;
+      if (matching && typeof matching === "object") {
+        this._matchingSettings = {
+          ...DEFAULT_MATCHING_SETTINGS,
+          ...matching,
+        };
+      } else {
+        this._matchingSettings = { ...DEFAULT_MATCHING_SETTINGS };
+      }
     } catch {
       this._mapSettings = { ...DEFAULT_MAP_SETTINGS };
+      this._matchingSettings = { ...DEFAULT_MATCHING_SETTINGS };
+    }
+    if (this._journeyDetail) {
+      this._maybeAutoMatchJourney(this._journeyDetail);
     }
   }
 
@@ -2472,6 +2707,13 @@ export class TourmetryPanel extends LitElement {
   }
 
   private async _selectVehicle(vehicleId: string): Promise<void> {
+    if (
+      this._journeyMatchingRunning === true ||
+      this._journeyActionRunning === true ||
+      this._syncRunning === true
+    ) {
+      return;
+    }
     const changed = this._selectedVehicleId !== vehicleId;
     this._selectedVehicleId = vehicleId;
     if (changed) {
@@ -2479,6 +2721,7 @@ export class TourmetryPanel extends LitElement {
       this._journeyDetail = undefined;
       this._journeyDetailError = false;
       this._journeyActionError = false;
+      this._journeyMatchingErrors = [];
       this._journeys = undefined;
       this._journeysTotal = undefined;
       this._journeysHasMore = false;
@@ -2731,7 +2974,7 @@ export class TourmetryPanel extends LitElement {
   }
 
   private async _syncVehicle(vehicleId: string): Promise<void> {
-    if (this._syncRunning) {
+    if (this._syncRunning || this._journeyMatchingRunning) {
       return;
     }
     const callApi = this.hass?.callApi;
@@ -2774,7 +3017,11 @@ export class TourmetryPanel extends LitElement {
   }
 
   private async _toggleJourneyDetail(journeyId: string): Promise<void> {
-    if (this._journeyActionRunning === true || this._syncRunning === true) {
+    if (
+      this._journeyActionRunning === true ||
+      this._journeyMatchingRunning === true ||
+      this._syncRunning === true
+    ) {
       return;
     }
     if (this._selectedJourneyId === journeyId) {
@@ -2783,6 +3030,7 @@ export class TourmetryPanel extends LitElement {
       this._journeyDetailLoading = false;
       this._journeyDetailError = false;
       this._journeyActionError = false;
+      this._journeyMatchingErrors = [];
       this._splitPointLegId = undefined;
       this._splitPointValue = undefined;
       this._mapRequestId++;
@@ -2797,6 +3045,7 @@ export class TourmetryPanel extends LitElement {
     this._journeyDetailLoading = true;
     this._journeyDetailError = false;
     this._journeyActionError = false;
+    this._journeyMatchingErrors = [];
     this._splitPointLegId = undefined;
     this._splitPointValue = undefined;
     const mapRequestId = ++this._mapRequestId;
@@ -2824,6 +3073,7 @@ export class TourmetryPanel extends LitElement {
       }
       this._journeyDetail = response;
       this._mapJourney = response;
+      this._maybeAutoMatchJourney(response);
     } catch {
       if (this._selectedJourneyId === journeyId) {
         this._journeyDetail = undefined;
@@ -2836,6 +3086,86 @@ export class TourmetryPanel extends LitElement {
       if (mapRequestId === this._mapRequestId) {
         this._mapLoading = false;
       }
+    }
+  }
+
+  private _maybeAutoMatchJourney(detail: JourneyDetailResponse): void {
+    if (!this._matchingReady()) {
+      return;
+    }
+    if (this._matchingSettings?.trigger !== "on_open") {
+      return;
+    }
+    if (this._selectedJourneyId !== detail.id) {
+      return;
+    }
+    if (detail.matching?.needs_match !== true) {
+      return;
+    }
+    const key = `${detail.id}:${detail.matching?.legs_matched ?? 0}:${
+      detail.matching?.legs_total ?? 0
+    }:${detail.matching?.status ?? ""}`;
+    if (this._autoMatchAttempted.has(key)) {
+      return;
+    }
+    this._autoMatchAttempted.add(key);
+    void this._matchJourney();
+  }
+
+  private async _matchJourney(): Promise<void> {
+    const journeyId = this._selectedJourneyId;
+    const detail = this._journeyDetail;
+    const vehicleId = this._selectedVehicleId ?? detail?.vehicle_id;
+    const callApi = this.hass?.callApi;
+    if (
+      !journeyId ||
+      !callApi ||
+      !this._matchingReady() ||
+      this._journeyMatchingRunning === true ||
+      this._journeyActionRunning === true ||
+      this._syncRunning === true
+    ) {
+      return;
+    }
+
+    const force = detail?.matching?.all_matched === true;
+    this._journeyMatchingRunning = true;
+    this._journeyMatchingErrors = [];
+    try {
+      const response = (await callApi.call(
+        this.hass,
+        "POST",
+        `tourmetry/journeys/${encodeURIComponent(journeyId)}/match`,
+        { force },
+      )) as MatchResponse;
+      if (this._selectedJourneyId !== journeyId) {
+        return;
+      }
+      if (response?.error) {
+        this._journeyMatchingErrors = [response.error];
+        return;
+      }
+      const errors = [
+        ...new Set(
+          (response?.result?.legs ?? [])
+            .map((leg) => leg.error)
+            .filter((error): error is string => Boolean(error)),
+        ),
+      ];
+      this._journeyMatchingErrors = errors;
+      if (response?.journey) {
+        this._journeyDetail = response.journey;
+        this._mapJourney = response.journey;
+        if (vehicleId) {
+          await this._refreshJourneys(vehicleId);
+        }
+      }
+    } catch {
+      if (this._selectedJourneyId === journeyId) {
+        this._journeyMatchingErrors = ["generic"];
+      }
+    } finally {
+      this._journeyMatchingRunning = false;
     }
   }
 
@@ -2870,6 +3200,7 @@ export class TourmetryPanel extends LitElement {
       !neighbor ||
       !callApi ||
       this._journeyActionRunning ||
+      this._journeyMatchingRunning ||
       this._syncRunning
     ) {
       return;
@@ -2908,6 +3239,7 @@ export class TourmetryPanel extends LitElement {
       !journeyId ||
       !callApi ||
       this._journeyActionRunning ||
+      this._journeyMatchingRunning ||
       this._syncRunning
     ) {
       return;
@@ -2958,6 +3290,7 @@ export class TourmetryPanel extends LitElement {
       !journeyId ||
       !callApi ||
       this._journeyActionRunning ||
+      this._journeyMatchingRunning ||
       this._syncRunning
     ) {
       return;
@@ -3099,6 +3432,9 @@ export class TourmetryPanel extends LitElement {
   private _distanceSourceLabel(source?: string | null): string {
     if (source === "odometer") {
       return this.copy.tripSourceOdometer;
+    }
+    if (source === "matched") {
+      return this.copy.tripSourceMatched;
     }
     if (source === "gps") {
       return this.copy.tripSourceGps;
@@ -3390,6 +3726,35 @@ export class TourmetryPanel extends LitElement {
     return nothing;
   }
 
+  private _matchingStatusText(journey: JourneyDetailResponse): {
+    text: string;
+    matched: boolean;
+  } {
+    const copy = this.copy;
+    if (this._journeyMatchingRunning === true) {
+      return { text: copy.matchingStatusRunning, matched: false };
+    }
+    const matching = journey.matching;
+    const total = matching?.legs_total ?? journey.legs?.length ?? 0;
+    const matched = matching?.legs_matched ?? 0;
+    const provider = this._providerLabel(
+      matching?.provider ?? this._matchingSettings?.provider,
+    );
+    if (matching?.all_matched === true || matching?.status === "matched") {
+      return { text: copy.matchingStatusMatched(provider), matched: true };
+    }
+    if (matched > 0 || matching?.status === "partial") {
+      return {
+        text: copy.matchingStatusPartial(matched, total),
+        matched: matched > 0,
+      };
+    }
+    if (matching?.status === "stale") {
+      return { text: copy.matchingStatusStale, matched: false };
+    }
+    return { text: copy.matchingStatusGps, matched: false };
+  }
+
   private _renderJourneyDetail(journey: JourneyDetailResponse) {
     const copy = this.copy;
     const previousId =
@@ -3408,9 +3773,17 @@ export class TourmetryPanel extends LitElement {
     const showElectric = this._journeyShowsElectric(journey);
     const showFuel = this._journeyShowsFuel(journey);
     const actionBusy =
-      this._journeyActionRunning === true || this._syncRunning === true;
+      this._journeyActionRunning === true ||
+      this._journeyMatchingRunning === true ||
+      this._syncRunning === true;
     const canMerge = previousId !== null || nextId !== null;
     const canSplit = journey.merged === true || legs.length > 1;
+    const matchingReady = this._matchingReady();
+    const matchingStatus = this._matchingStatusText(journey);
+    const matchingErrors = [
+      ...new Set(this._journeyMatchingErrors ?? []),
+    ].filter((code) => code.length > 0);
+    const matchingAllMatched = journey.matching?.all_matched === true;
 
     return html`
       <div class="trip-detail">
@@ -3476,6 +3849,42 @@ export class TourmetryPanel extends LitElement {
                     `
                   : nothing}
               </div>
+            `
+          : nothing}
+        ${matchingReady
+          ? html`
+              <div class="matching-bar">
+                <div class="matching-info">
+                  <span class="matching-title">${copy.matchingTitle}</span>
+                  <span
+                    class="matching-status ${matchingStatus.matched
+                      ? "matched"
+                      : ""}"
+                    >${matchingStatus.text}</span
+                  >
+                </div>
+                <button
+                  class="ghost-button small-button"
+                  type="button"
+                  ?disabled=${actionBusy}
+                  @click=${() => void this._matchJourney()}
+                >
+                  ${this._journeyMatchingRunning === true
+                    ? copy.matchingStatusRunning
+                    : matchingAllMatched
+                      ? copy.matchingRematchButton
+                      : copy.matchingButton}
+                </button>
+              </div>
+              ${matchingErrors.length > 0
+                ? html`
+                    <ul class="matching-errors">
+                      ${matchingErrors.map(
+                        (code) => html`<li>${this._matchErrorText(code)}</li>`,
+                      )}
+                    </ul>
+                  `
+                : nothing}
             `
           : nothing}
 
@@ -3788,13 +4197,32 @@ export class TourmetryPanel extends LitElement {
     );
     const lines: TripMapRouteLine[] = [];
     legs.forEach((leg, index) => {
-      const coordinates: [number, number][] = [];
-      for (const point of leg.track ?? []) {
-        if (Array.isArray(point) && point.length >= 3) {
-          const latitude = Number(point[1]);
-          const longitude = Number(point[2]);
-          if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
-            coordinates.push([longitude, latitude]);
+      let coordinates: [number, number][] = [];
+      let source: "matched" | "gps" = "gps";
+      if (leg.matching?.status === "matched") {
+        const matched: [number, number][] = [];
+        for (const point of leg.matching.geometry ?? []) {
+          if (Array.isArray(point) && point.length >= 2) {
+            const latitude = Number(point[0]);
+            const longitude = Number(point[1]);
+            if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
+              matched.push([longitude, latitude]);
+            }
+          }
+        }
+        if (matched.length >= 2) {
+          coordinates = matched;
+          source = "matched";
+        }
+      }
+      if (coordinates.length < 2) {
+        for (const point of leg.track ?? []) {
+          if (Array.isArray(point) && point.length >= 3) {
+            const latitude = Number(point[1]);
+            const longitude = Number(point[2]);
+            if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
+              coordinates.push([longitude, latitude]);
+            }
           }
         }
       }
@@ -3802,6 +4230,7 @@ export class TourmetryPanel extends LitElement {
         lines.push({
           coordinates,
           color: ROUTE_COLORS[index % ROUTE_COLORS.length],
+          source,
         });
       }
     });
@@ -3885,8 +4314,14 @@ export class TourmetryPanel extends LitElement {
       (mapData?.markers ?? []).map((marker) => marker.icon),
     );
     const legend: { key: string; label: string; icon?: unknown }[] = [];
-    if ((mapData?.lines.length ?? 0) > 0) {
-      legend.push({ key: "route", label: copy.mapLegendGps });
+    const routeSources = new Set(
+      (mapData?.lines ?? []).map((line) => line.source ?? "gps"),
+    );
+    if (routeSources.has("matched")) {
+      legend.push({ key: "route-matched", label: copy.mapLegendMatched });
+    }
+    if (routeSources.has("gps")) {
+      legend.push({ key: "route-gps", label: copy.mapLegendGps });
     }
     if (legendIcons.has("start")) {
       legend.push({
@@ -3979,8 +4414,13 @@ export class TourmetryPanel extends LitElement {
                 ${legend.map(
                   (item) => html`
                     <span class="map-legend-item">
-                      ${item.key === "route"
-                        ? html`<span class="map-legend-line"></span>`
+                      ${item.key.startsWith("route")
+                        ? html`<span
+                            class="map-legend-line ${item.key ===
+                            "route-gps"
+                              ? "raw"
+                              : "matched"}"
+                          ></span>`
                         : html`<span
                             class="map-legend-icon ${item.key}"
                             aria-hidden="true"
@@ -4002,7 +4442,9 @@ export class TourmetryPanel extends LitElement {
     const vehicleId = this._selectedVehicleId;
     const journeys = this._journeys ?? [];
     const syncBusy =
-      this._syncRunning === true || this._journeyActionRunning === true;
+      this._syncRunning === true ||
+      this._journeyActionRunning === true ||
+      this._journeyMatchingRunning === true;
     const selectedInList =
       this._selectedJourneyId !== undefined &&
       journeys.some((journey) => journey.id === this._selectedJourneyId);

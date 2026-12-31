@@ -22,11 +22,15 @@ from custom_components.tourmetry.influx import (
 from custom_components.tourmetry.manager import (
     JourneyNotFoundError,
     JourneyOperationError,
+    MatchingDisabledError,
+    MatchingInProgressError,
+    MatchingNotConfiguredError,
     VehicleNotFoundError,
 )
 from custom_components.tourmetry.models import PreviewPoint, RolePreview
 from custom_components.tourmetry.views import (
     TourmetryJourneyDetailView,
+    TourmetryJourneyMatchView,
     TourmetryJourneyMergeView,
     TourmetryJourneySplitView,
     TourmetryJourneysView,
@@ -298,6 +302,10 @@ class FakeManager:
         self.merge_result: Any = {"id": "journey-1", "merged": True}
         self.split_result: Any = [{"id": "journey-2"}]
         self.leg_split_result: Any = [{"id": "journey-2"}, {"id": "journey-3"}]
+        self.match_result: Any = {
+            "journey": {"id": "journey-1", "matching": {"all_matched": True}},
+            "result": {"status": "matched", "legs": []},
+        }
         self.error: Exception | None = None
 
     def list_journeys(
@@ -348,6 +356,12 @@ class FakeManager:
         if self.error:
             raise self.error
         return self.leg_split_result
+
+    async def async_match_journey(self, journey_id: str, *, force: bool = False) -> Any:
+        self.calls.append(("match", journey_id, force))
+        if self.error:
+            raise self.error
+        return self.match_result
 
 
 def _journey_hass(manager: FakeManager | None = None) -> Any:
@@ -614,6 +628,59 @@ def test_split_leg_view_validates_payload_and_handles_errors() -> None:
         view.post(  # type: ignore[arg-type]
             FakeRequest(hass, payload={"leg_id": "leg-1", "stop_id": "stop-1"}),
             "journey-1",
+        )
+    )
+    assert missing == {"error": "journey_not_found"}
+
+
+def test_match_view_validates_payload_and_maps_errors() -> None:
+    manager = FakeManager()
+    hass = _journey_hass(manager)
+    view = TourmetryJourneyMatchView()
+
+    result = asyncio.run(
+        view.post(  # type: ignore[arg-type]
+            FakeRequest(hass, payload={"force": True}), "journey-1"
+        )
+    )
+    assert result == manager.match_result
+    assert manager.calls == [("match", "journey-1", True)]
+
+    default_force = asyncio.run(
+        view.post(  # type: ignore[arg-type]
+            FakeRequest(hass, payload={}), "journey-1"
+        )
+    )
+    assert default_force == manager.match_result
+    assert manager.calls[-1] == ("match", "journey-1", False)
+
+    for payload in (None, [], {"force": "yes"}):
+        invalid = asyncio.run(
+            view.post(  # type: ignore[arg-type]
+                FakeRequest(hass, payload=payload), "journey-1"
+            )
+        )
+        assert invalid == {
+            "error": "invalid_force" if isinstance(payload, dict) else "invalid_body"
+        }
+
+    for error, expected in (
+        (MatchingDisabledError("disabled"), "matching_disabled"),
+        (MatchingNotConfiguredError("missing"), "matching_not_configured"),
+        (MatchingInProgressError("running"), "matching_in_progress"),
+    ):
+        manager.error = error
+        response = asyncio.run(
+            view.post(  # type: ignore[arg-type]
+                FakeRequest(hass, payload={}), "journey-1"
+            )
+        )
+        assert response == {"error": expected}
+
+    manager.error = JourneyNotFoundError("journey-1")
+    missing = asyncio.run(
+        view.post(  # type: ignore[arg-type]
+            FakeRequest(hass, payload={}), "journey-1"
         )
     )
     assert missing == {"error": "journey_not_found"}

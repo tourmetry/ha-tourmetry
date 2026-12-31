@@ -113,6 +113,14 @@
   "options": {
     "step": {
       "init": {
+        "title": "TourMetry-Einstellungen",
+        "description": "Wähle, welche Einstellungen du ändern möchtest.",
+        "menu_options": {
+          "map": "Kartendarstellung",
+          "matching": "Map Matching"
+        }
+      },
+      "map": {
         "title": "Karteneinstellungen",
         "description": "Wähle den Kartenstil für das TourMetry-Panel. Die integrierten Presets nutzen OpenFreeMap mit OpenStreetMap-Daten und zeigen die erforderliche Attribution automatisch auf der Karte an. Für einen selbst gehosteten oder eigenen Stil gibst du dessen Stil-URL und Attribution an.",
         "data": {
@@ -125,11 +133,38 @@
           "map_custom_style_url": "Wird nur beim eigenen Stil verwendet. Vollständige Adresse einer MapLibre-Stil-JSON.",
           "map_custom_attribution": "Wird nur beim eigenen Stil verwendet. Wird auf der Karte angezeigt und muss die erforderliche Kartendaten-Attribution enthalten, falls sie nicht bereits im Stil enthalten ist."
         }
+      },
+      "matching": {
+        "title": "Map Matching",
+        "description": "Raste optional den Roh-GPS-Track einer ausgewählten Fahrt mit einer selbst gehosteten Valhalla- oder OSRM-Instanz auf Straßen ein. Matching ist standardmäßig aus, läuft nur für die ausgewählte Fahrt und behält den Roh-Track als Fallback. Gib die Basis-Adresse deiner Instanz an, wie sie über deinen Reverse Proxy erreichbar ist, ohne den Pfad des Matching-Endpunkts.",
+        "data": {
+          "matching_enabled": "Map Matching aktivieren",
+          "matching_provider": "Anbieter",
+          "matching_url": "Basis-URL (optional, solange deaktiviert)",
+          "matching_username": "Basic-Auth-Benutzername (optional)",
+          "matching_password": "Basic-Auth-Passwort (optional)",
+          "matching_verify_ssl": "SSL-Zertifikat prüfen",
+          "matching_trigger": "Auslösung"
+        },
+        "data_description": {
+          "matching_enabled": "Solange dies aus ist, werden keine Anfragen gesendet. Gecachte Matches werden bei deaktiviertem Matching ignoriert.",
+          "matching_provider": "Valhalla oder OSRM, selbst gehostet hinter deinem Reverse Proxy.",
+          "matching_url": "Basis-Adresse mit Schema und optional Port oder Pfadpräfix. Keine Zugangsdaten in die URL schreiben.",
+          "matching_username": "Nur nötig, wenn Basic Auth auf deinem Reverse Proxy aktiv ist. Leer lassen, um die Authentifizierung zu deaktivieren.",
+          "matching_password": "Leer lassen, um das gespeicherte Passwort zu behalten. Benutzername leeren entfernt Basic Auth.",
+          "matching_verify_ssl": "Nur bei einer lokalen HTTPS-Instanz mit selbstsigniertem Zertifikat oder nicht vertrauenswürdiger interner CA deaktivieren.",
+          "matching_trigger": "Nur manuell matchen oder automatisch für die ausgewählte Fahrt beim Öffnen."
+        }
       }
     },
     "error": {
       "invalid_custom_url": "Gib eine gültige eigene Stil-URL ein.",
-      "invalid_map_style": "Wähle einen gültigen Kartenstil."
+      "invalid_map_style": "Wähle einen gültigen Kartenstil.",
+      "invalid_matching_provider": "Wähle einen gültigen Map-Matching-Anbieter.",
+      "invalid_matching_trigger": "Wähle eine gültige Auslösung für das Map Matching.",
+      "invalid_matching_url": "Gib eine gültige Basis-URL ohne eingebettete Zugangsdaten, Query oder Fragment ein.",
+      "matching_url_required": "Gib eine Basis-URL ein, um Map Matching zu aktivieren.",
+      "matching_password_required": "Gib ein Basic-Auth-Passwort für den konfigurierten Benutzernamen ein."
     }
   },
   "selector": {
@@ -148,6 +183,18 @@
         "openfreemap_dark": "OpenFreeMap Dark",
         "openfreemap_fiord": "OpenFreeMap Fiord",
         "custom": "Eigene Stil-URL"
+      }
+    },
+    "matching_provider": {
+      "options": {
+        "valhalla": "Valhalla",
+        "osrm": "OSRM"
+      }
+    },
+    "matching_trigger": {
+      "options": {
+        "manual": "Manuell",
+        "on_open": "Beim Öffnen einer Fahrt"
       }
     }
   }

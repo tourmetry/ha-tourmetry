@@ -30,6 +30,13 @@ from .const import (
     CONF_MAP_CUSTOM_ATTRIBUTION,
     CONF_MAP_CUSTOM_STYLE_URL,
     CONF_MAP_STYLE,
+    CONF_MATCHING_ENABLED,
+    CONF_MATCHING_PASSWORD,
+    CONF_MATCHING_PROVIDER,
+    CONF_MATCHING_TRIGGER,
+    CONF_MATCHING_URL,
+    CONF_MATCHING_USERNAME,
+    CONF_MATCHING_VERIFY_SSL,
     CONF_NAME,
     CONF_ODOMETER_ENTITY_ID,
     CONF_PASSWORD,
@@ -42,10 +49,15 @@ from .const import (
     CONF_VERIFY_SSL,
     DEFAULT_DATABASE,
     DEFAULT_MAP_STYLE,
+    DEFAULT_MATCHING_PROVIDER,
+    DEFAULT_MATCHING_TRIGGER,
+    DEFAULT_MATCHING_VERIFY_SSL,
     DEFAULT_VERIFY_SSL,
     DOMAIN,
     MAP_STYLE_CUSTOM,
     MAP_STYLE_KEYS,
+    MATCHING_PROVIDERS,
+    MATCHING_TRIGGERS,
     ROLE_ENTITY_KEYS,
     ROLE_TRACKER,
     SUBENTRY_TYPE_VEHICLE,
@@ -62,6 +74,7 @@ from .influx import (
     InfluxError,
 )
 from .influx_addon import async_suggest_influx_addon
+from .map_matching import InvalidMatchingUrl, normalize_matching_url
 from .map_settings import is_valid_style_url
 from .models import EntityBinding, InfluxConfig, InvalidInfluxUrl, RolePreview
 from .vehicle_setup import (
@@ -399,9 +412,19 @@ class TourmetryConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class TourmetryOptionsFlow(OptionsFlow):
-    """Configure map display options."""
+    """Configure map display and map matching options."""
 
     async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose which TourMetry settings to edit."""
+        del user_input
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=["map", "matching"],
+        )
+
+    async def async_step_map(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Choose a map style preset or a custom style URL."""
@@ -452,7 +475,131 @@ class TourmetryOptionsFlow(OptionsFlow):
             }
         )
         return self.async_show_form(
-            step_id="init",
+            step_id="map",
+            data_schema=schema,
+            errors=errors,
+        )
+
+    async def async_step_matching(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Configure self-hosted map matching and optional Basic Auth."""
+        existing = dict(self.config_entry.options)
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            enabled = bool(
+                user_input.get(
+                    CONF_MATCHING_ENABLED,
+                    existing.get(CONF_MATCHING_ENABLED, False),
+                )
+            )
+            provider = str(
+                user_input.get(CONF_MATCHING_PROVIDER) or DEFAULT_MATCHING_PROVIDER
+            )
+            trigger = str(
+                user_input.get(CONF_MATCHING_TRIGGER) or DEFAULT_MATCHING_TRIGGER
+            )
+            raw_url = str(user_input.get(CONF_MATCHING_URL) or "").strip()
+            username = str(user_input.get(CONF_MATCHING_USERNAME) or "").strip()
+            password_input = str(user_input.get(CONF_MATCHING_PASSWORD) or "")
+            verify_ssl = bool(
+                user_input.get(
+                    CONF_MATCHING_VERIFY_SSL,
+                    existing.get(CONF_MATCHING_VERIFY_SSL, DEFAULT_MATCHING_VERIFY_SSL),
+                )
+            )
+
+            if provider not in MATCHING_PROVIDERS:
+                errors[CONF_MATCHING_PROVIDER] = "invalid_matching_provider"
+            if trigger not in MATCHING_TRIGGERS:
+                errors[CONF_MATCHING_TRIGGER] = "invalid_matching_trigger"
+
+            url = ""
+            if raw_url:
+                try:
+                    url = normalize_matching_url(raw_url)
+                except InvalidMatchingUrl:
+                    errors[CONF_MATCHING_URL] = "invalid_matching_url"
+            elif enabled:
+                errors[CONF_MATCHING_URL] = "matching_url_required"
+
+            if not username:
+                password = ""
+            elif password_input:
+                password = password_input
+            elif existing.get(CONF_MATCHING_PASSWORD):
+                password = str(existing.get(CONF_MATCHING_PASSWORD) or "")
+            else:
+                password = ""
+                errors[CONF_MATCHING_PASSWORD] = "matching_password_required"
+
+            if not errors:
+                options = dict(existing)
+                options.update(
+                    {
+                        CONF_MATCHING_ENABLED: enabled,
+                        CONF_MATCHING_PROVIDER: provider,
+                        CONF_MATCHING_URL: url,
+                        CONF_MATCHING_USERNAME: username,
+                        CONF_MATCHING_PASSWORD: password,
+                        CONF_MATCHING_VERIFY_SSL: verify_ssl,
+                        CONF_MATCHING_TRIGGER: trigger,
+                    }
+                )
+                return self.async_create_entry(title="", data=options)
+
+        source = user_input or existing
+        schema = vol.Schema(
+            {
+                vol.Required(
+                    CONF_MATCHING_ENABLED,
+                    default=bool(source.get(CONF_MATCHING_ENABLED, False)),
+                ): selector.BooleanSelector(),
+                vol.Required(
+                    CONF_MATCHING_PROVIDER,
+                    default=source.get(
+                        CONF_MATCHING_PROVIDER, DEFAULT_MATCHING_PROVIDER
+                    ),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=list(MATCHING_PROVIDERS),
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                        translation_key="matching_provider",
+                    )
+                ),
+                vol.Optional(
+                    CONF_MATCHING_URL,
+                    default=source.get(CONF_MATCHING_URL, ""),
+                ): selector.TextSelector(),
+                vol.Optional(
+                    CONF_MATCHING_USERNAME,
+                    default=source.get(CONF_MATCHING_USERNAME, ""),
+                ): selector.TextSelector(),
+                vol.Optional(CONF_MATCHING_PASSWORD, default=""): selector.TextSelector(
+                    selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+                ),
+                vol.Required(
+                    CONF_MATCHING_VERIFY_SSL,
+                    default=bool(
+                        source.get(
+                            CONF_MATCHING_VERIFY_SSL, DEFAULT_MATCHING_VERIFY_SSL
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Required(
+                    CONF_MATCHING_TRIGGER,
+                    default=source.get(CONF_MATCHING_TRIGGER, DEFAULT_MATCHING_TRIGGER),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=list(MATCHING_TRIGGERS),
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                        translation_key="matching_trigger",
+                    )
+                ),
+            }
+        )
+        return self.async_show_form(
+            step_id="matching",
             data_schema=schema,
             errors=errors,
         )

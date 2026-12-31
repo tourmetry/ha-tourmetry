@@ -14,6 +14,7 @@ from .const import (
     CHARGING_MIN_KWH,
     CHARGING_MIN_PERCENT,
     CHARGING_PCT_ONLY_MIN_PERCENT,
+    DISTANCE_SOURCE_MATCHED,
     MAX_STOP_EVENT_DURATION_S,
     MIN_TRIP_DISTANCE_M,
     MIN_TRIP_DURATION_S,
@@ -641,6 +642,40 @@ def build_leg(
             for point in leg.points
         ],
     }
+
+
+def apply_matched_distance(
+    leg: dict[str, Any],
+    matched_distance_m: float,
+) -> dict[str, Any]:
+    """Return a leg copy using matched distance unless an odometer is authoritative."""
+    result = dict(leg)
+    if leg.get("distance_source") == "odometer":
+        return result
+
+    distance_m = float(matched_distance_m)
+    if not math.isfinite(distance_m) or distance_m <= 0:
+        return result
+
+    result["distance_m"] = round(distance_m, 1)
+    result["distance_source"] = DISTANCE_SOURCE_MATCHED
+    result["quality"] = [
+        code for code in leg.get("quality", []) if code != QUALITY_GPS_DISTANCE_FALLBACK
+    ]
+
+    for energy_key, consumption_key in (
+        ("electric_energy_kwh", "electric_consumption_kwh_100km"),
+        ("fuel_consumed_l", "fuel_consumption_l_100km"),
+    ):
+        energy = leg.get(energy_key)
+        if isinstance(energy, (int, float)) and not isinstance(energy, bool):
+            result[consumption_key] = round(
+                float(energy) / (distance_m / 1000.0) * 100.0, 1
+            )
+        else:
+            result[consumption_key] = None
+
+    return result
 
 
 def _carrier_gain(

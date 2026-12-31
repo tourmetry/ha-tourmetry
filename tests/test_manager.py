@@ -8,10 +8,16 @@ from typing import Any
 
 import pytest
 
+from custom_components.tourmetry import manager as manager_module
 from custom_components.tourmetry.const import (
     CONF_ENTITY_BINDINGS,
+    CONF_MATCHING_ENABLED,
+    CONF_MATCHING_PROVIDER,
+    CONF_MATCHING_TRIGGER,
+    CONF_MATCHING_URL,
     CONF_USABLE_BATTERY_KWH,
     CONF_VEHICLE_TYPE,
+    MATCHING_PROVIDER_VALHALLA,
     ROLE_BATTERY_LEVEL,
     ROLE_ODOMETER,
     ROLE_TRACKER,
@@ -23,8 +29,15 @@ from custom_components.tourmetry.const import (
 from custom_components.tourmetry.influx import InfluxConnectionError
 from custom_components.tourmetry.manager import (
     JourneyOperationError,
+    MatchingDisabledError,
     TourmetryManager,
     VehicleNotFoundError,
+)
+from custom_components.tourmetry.map_matching import (
+    MapMatcher,
+    MapMatchingError,
+    MatchingConfig,
+    MatchResult,
 )
 from custom_components.tourmetry.models import (
     EntityBinding,
@@ -128,7 +141,12 @@ class FakeClient:
 
 
 class FakeSubentry:
-    def __init__(self, vehicle_id: str = "vehicle-1") -> None:
+    def __init__(
+        self,
+        vehicle_id: str = "vehicle-1",
+        *,
+        with_odometer: bool = True,
+    ) -> None:
         tracker = EntityBinding.create(
             role=ROLE_TRACKER,
             entity_id="device_tracker.car",
@@ -149,23 +167,31 @@ class FakeSubentry:
             fields=("value",),
             unit="%",
         )
+        bindings = {
+            ROLE_TRACKER: tracker.as_dict(),
+            ROLE_BATTERY_LEVEL: battery.as_dict(),
+        }
+        if with_odometer:
+            bindings[ROLE_ODOMETER] = odometer.as_dict()
         self.subentry_id = vehicle_id
         self.title = "Test Car"
         self.unique_id = "device_tracker.car"
         self.data = {
             CONF_VEHICLE_TYPE: VEHICLE_TYPE_EV,
             CONF_USABLE_BATTERY_KWH: 90.0,
-            CONF_ENTITY_BINDINGS: {
-                ROLE_TRACKER: tracker.as_dict(),
-                ROLE_ODOMETER: odometer.as_dict(),
-                ROLE_BATTERY_LEVEL: battery.as_dict(),
-            },
+            CONF_ENTITY_BINDINGS: bindings,
         }
 
 
 class FakeEntry:
-    def __init__(self, subentries: list[FakeSubentry]) -> None:
+    def __init__(
+        self,
+        subentries: list[FakeSubentry],
+        *,
+        options: dict[str, Any] | None = None,
+    ) -> None:
         self.subentries = subentries
+        self.options = options or {}
 
     def get_subentries_of_type(self, subentry_type: str) -> list[FakeSubentry]:
         assert subentry_type == SUBENTRY_TYPE_VEHICLE
@@ -182,9 +208,18 @@ class FakeConfigEntries:
 
 
 class FakeHass:
-    def __init__(self, subentries: list[FakeSubentry] | None = None) -> None:
+    def __init__(
+        self,
+        subentries: list[FakeSubentry] | None = None,
+        *,
+        options: dict[str, Any] | None = None,
+    ) -> None:
+        self.session = object()
         self.config_entries = FakeConfigEntries(
-            FakeEntry(subentries if subentries is not None else [FakeSubentry()])
+            FakeEntry(
+                subentries if subentries is not None else [FakeSubentry()],
+                options=options,
+            )
         )
 
 
@@ -193,13 +228,16 @@ def _manager(
     client: FakeClient | None = None,
     store: FakeStore | None = None,
     hass: FakeHass | None = None,
+    options: dict[str, Any] | None = None,
+    matcher_factory: Any = None,
 ) -> tuple[TourmetryManager, FakeStore]:
     actual_store = store or FakeStore()
     manager = TourmetryManager(
-        hass or FakeHass(),  # type: ignore[arg-type]
+        hass or FakeHass(options=options),  # type: ignore[arg-type]
         "entry-1",
         client or FakeClient(_scripted_data()),  # type: ignore[arg-type]
         store=actual_store,  # type: ignore[arg-type]
+        matcher_factory=matcher_factory,
     )
     return manager, actual_store
 
@@ -651,3 +689,397 @@ def test_manual_split_leg_at_timestamp() -> None:
         _at(0).isoformat(),
         _at(9).isoformat(),
     ]
+
+
+MATCHING_OPTIONS = {
+    CONF_MATCHING_ENABLED: True,
+    CONF_MATCHING_PROVIDER: MATCHING_PROVIDER_VALHALLA,
+    CONF_MATCHING_URL: "https://valhalla.example.test",
+    CONF_MATCHING_TRIGGER: "manual",
+}
+
+
+class FakeMatcher:
+    """Scriptable matcher returning queued results or errors."""
+
+    def __init__(
+        self,
+        results: list[MatchResult | Exception] | None = None,
+        *,
+        default: MatchResult | None = None,
+    ) -> None:
+        self.results = list(results or [])
+        self.default = default
+        self.calls: list[list[tuple[float, float]]] = []
+
+    async def async_match(self, points: list[tuple[float, float]]) -> MatchResult:
+        self.calls.append(list(points))
+        if self.results:
+            outcome = self.results.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+        if self.default is not None:
+            return self.default
+        return _match_result(2500.0)
+
+
+def _match_result(distance_m: float, provider: str = "valhalla") -> MatchResult:
+    return MatchResult(
+        geometry=((50.0, 9.0), (50.01, 9.0), (50.02, 9.0)),
+        distance_m=distance_m,
+        provider=provider,
+    )
+
+
+def _sorted_journeys(manager: TourmetryManager) -> list[dict[str, Any]]:
+    return sorted(
+        manager.list_journeys("vehicle-1")["journeys"],
+        key=lambda item: item["start"],
+    )
+
+
+def test_match_keeps_odometer_authoritative_and_caches_per_leg() -> None:
+    matcher = FakeMatcher([_match_result(2500.0), _match_result(2600.0)])
+    captured: list[MatchingConfig] = []
+
+    def factory(config: MatchingConfig) -> FakeMatcher:
+        captured.append(config)
+        return matcher
+
+    manager, _ = _manager(
+        options={**MATCHING_OPTIONS, "matching_verify_ssl": False},
+        matcher_factory=factory,
+    )
+    asyncio.run(manager.async_load())
+    asyncio.run(manager.async_sync_vehicle("vehicle-1", days=1, now=NOW))
+    journey = _sorted_journeys(manager)[0]
+
+    result = asyncio.run(manager.async_match_journey(journey["id"]))
+
+    assert result["result"]["status"] == "matched"
+    assert result["result"]["legs"][0]["status"] == "matched"
+    matched = result["journey"]
+    leg = matched["legs"][0]
+    assert matched["distance_m"] == 2000.0
+    assert matched["distance_source"] == "odometer"
+    assert matched["electric_consumption_kwh_100km"] == 180.0
+    assert leg["distance_m"] == 2000.0
+    assert leg["distance_source"] == "odometer"
+    assert leg["electric_consumption_kwh_100km"] == 180.0
+    assert leg["matching"]["status"] == "matched"
+    assert leg["matching"]["used_for_distance"] is False
+    assert len(leg["matching"]["geometry"]) == 3
+    assert len(leg["track"]) == 3
+    assert matched["matching"]["all_matched"] is True
+    assert captured[0].verify_ssl is False
+
+    listed = _sorted_journeys(manager)[0]
+    listed_leg = listed["legs"][0]
+    assert listed_leg["matching"]["status"] == "matched"
+    assert "geometry" not in listed_leg["matching"]
+
+    cached = asyncio.run(manager.async_match_journey(journey["id"]))
+    assert cached["result"]["status"] == "unchanged"
+    assert cached["result"]["legs"][0]["status"] == "cached"
+    assert len(matcher.calls) == 1
+
+    forced = asyncio.run(manager.async_match_journey(journey["id"], force=True))
+    assert forced["result"]["status"] == "matched"
+    assert len(matcher.calls) == 2
+    assert forced["journey"]["distance_source"] == "odometer"
+
+
+def test_match_without_odometer_recalculates_distance_and_consumption() -> None:
+    hass = FakeHass(
+        [FakeSubentry(with_odometer=False)],
+        options=MATCHING_OPTIONS,
+    )
+    matcher = FakeMatcher([_match_result(2500.0)])
+    manager, _ = _manager(
+        hass=hass,
+        matcher_factory=lambda config: matcher,
+    )
+    asyncio.run(manager.async_load())
+    asyncio.run(manager.async_sync_vehicle("vehicle-1", days=1, now=NOW))
+    before = _sorted_journeys(manager)[0]
+    assert before["distance_source"] == "gps"
+    assert "gps_distance_fallback" in before["quality"]
+    raw_distance = before["raw_distance_m"]
+    assert before["electric_energy_kwh"] == 3.6
+
+    result = asyncio.run(manager.async_match_journey(before["id"]))
+    matched = result["journey"]
+    leg = matched["legs"][0]
+
+    assert matched["distance_m"] == 2500.0
+    assert matched["distance_source"] == "matched"
+    assert matched["raw_distance_m"] == raw_distance
+    assert matched["electric_energy_kwh"] == 3.6
+    assert matched["electric_consumption_kwh_100km"] == 144.0
+    assert "gps_distance_fallback" not in matched["quality"]
+    assert leg["distance_m"] == 2500.0
+    assert leg["distance_source"] == "matched"
+    assert leg["electric_consumption_kwh_100km"] == 144.0
+    assert "gps_distance_fallback" not in leg["quality"]
+    assert leg["matching"]["used_for_distance"] is True
+    assert len(leg["track"]) == 3
+
+
+def test_merged_journey_reuses_cached_legs_and_sums_total_consumption() -> None:
+    hass = FakeHass(
+        [FakeSubentry(with_odometer=False)],
+        options=MATCHING_OPTIONS,
+    )
+    matcher = FakeMatcher([_match_result(2500.0), _match_result(1500.0)])
+    manager, _ = _manager(hass=hass, matcher_factory=lambda config: matcher)
+    asyncio.run(manager.async_load())
+    asyncio.run(manager.async_sync_vehicle("vehicle-1", days=1, now=NOW))
+    journeys = _sorted_journeys(manager)
+    first_id, second_id = journeys[0]["id"], journeys[1]["id"]
+
+    asyncio.run(manager.async_match_journey(first_id))
+    assert len(matcher.calls) == 1
+
+    merged = asyncio.run(manager.async_merge_journeys([first_id, second_id]))
+    assert merged["merged"] is True
+    assert merged["matching"]["legs_matched"] == 1
+    assert merged["matching"]["legs_total"] == 2
+    assert merged["matching"]["needs_match"] is True
+    assert merged["legs"][0]["matching"]["status"] == "matched"
+    assert merged["legs"][1]["matching"]["status"] == "unmatched"
+
+    result = asyncio.run(manager.async_match_journey(merged["id"]))
+    assert result["result"]["status"] == "matched"
+    assert [item["status"] for item in result["result"]["legs"]] == [
+        "cached",
+        "matched",
+    ]
+    assert len(matcher.calls) == 2
+    combined = result["journey"]
+    assert combined["distance_m"] == 4000.0
+    assert combined["electric_energy_kwh"] == 9.0
+    assert combined["electric_consumption_kwh_100km"] == 225.0
+    assert combined["distance_source"] == "matched"
+    assert combined["raw_distance_m"] > 0
+
+    split = asyncio.run(manager.async_split_journey(merged["id"]))
+    assert len(split) == 2
+    assert all(item["matching"]["all_matched"] is True for item in split)
+    assert len(matcher.calls) == 2
+    listed = _sorted_journeys(manager)
+    assert [item["legs"][0]["matching"]["status"] for item in listed] == [
+        "matched",
+        "matched",
+        "unmatched",
+    ]
+
+
+def test_match_cache_invalidates_on_track_provider_and_disable() -> None:
+    client = FakeClient(_scripted_data())
+    recorded: list[MatchingConfig] = []
+
+    def factory(config: MatchingConfig) -> FakeMatcher:
+        recorded.append(config)
+        return matcher
+
+    matcher = FakeMatcher(default=_match_result(3000.0))
+    hass = FakeHass(
+        [FakeSubentry(with_odometer=False)],
+        options=dict(MATCHING_OPTIONS),
+    )
+    manager, _ = _manager(
+        client=client,
+        hass=hass,
+        matcher_factory=factory,
+    )
+    asyncio.run(manager.async_load())
+    asyncio.run(manager.async_sync_vehicle("vehicle-1", days=1, now=NOW))
+    journey = _sorted_journeys(manager)[0]
+    asyncio.run(manager.async_match_journey(journey["id"]))
+    assert _sorted_journeys(manager)[0]["distance_source"] == "matched"
+
+    # Unchanged sync keeps the cached match.
+    asyncio.run(
+        manager.async_sync_vehicle("vehicle-1", days=1, now=NOW + timedelta(minutes=5))
+    )
+    after_sync = _sorted_journeys(manager)[0]
+    assert after_sync["matching"]["status"] == "matched"
+    assert after_sync["distance_source"] == "matched"
+    assert len(matcher.calls) == 1
+
+    # Changing the raw track invalidates the cached match.
+    client.data[ROLE_TRACKER][1] = _tracker_point(_at(10), 50.011)
+    asyncio.run(
+        manager.async_sync_vehicle("vehicle-1", days=1, now=NOW + timedelta(minutes=10))
+    )
+    changed = _sorted_journeys(manager)[0]
+    assert changed["matching"]["status"] == "unmatched"
+    assert changed["distance_source"] == "gps"
+    assert changed["matching"]["needs_match"] is True
+    assert "gps_distance_fallback" in changed["quality"]
+    assert len(matcher.calls) == 1
+
+    asyncio.run(manager.async_match_journey(changed["id"]))
+    assert len(matcher.calls) == 2
+    assert _sorted_journeys(manager)[0]["distance_source"] == "matched"
+
+    # Changing provider URL makes the cached result stale.
+    hass.config_entries.entry.options[CONF_MATCHING_URL] = (
+        "https://other-valhalla.example.test"
+    )
+    stale = _sorted_journeys(manager)[0]
+    assert stale["matching"]["status"] == "stale"
+    assert stale["distance_source"] == "gps"
+    assert len(matcher.calls) == 2
+
+    asyncio.run(manager.async_match_journey(stale["id"]))
+    assert len(matcher.calls) == 3
+    assert recorded[-1].url == "https://other-valhalla.example.test"
+    assert _sorted_journeys(manager)[0]["distance_source"] == "matched"
+
+    # Disabling matching ignores cached results without sending requests.
+    hass.config_entries.entry.options[CONF_MATCHING_ENABLED] = False
+    disabled = _sorted_journeys(manager)[0]
+    assert disabled["matching"]["status"] == "disabled"
+    assert disabled["distance_source"] == "gps"
+    assert "gps_distance_fallback" in disabled["quality"]
+    assert len(matcher.calls) == 3
+
+    hass.config_entries.entry.options[CONF_MATCHING_ENABLED] = True
+    reenabled = _sorted_journeys(manager)[0]
+    assert reenabled["matching"]["status"] == "matched"
+    assert reenabled["distance_source"] == "matched"
+    assert len(matcher.calls) == 3
+
+
+def test_partial_failures_fallback_and_failed_rematch_keeps_cache() -> None:
+    hass = FakeHass(
+        [FakeSubentry(with_odometer=False)],
+        options=MATCHING_OPTIONS,
+    )
+    matcher = FakeMatcher(
+        [
+            _match_result(2500.0),
+            MapMatchingError("connection_failed", "offline", fatal=True),
+            _match_result(1500.0),
+            MapMatchingError("auth_failed", "denied", fatal=True),
+        ]
+    )
+    manager, _ = _manager(hass=hass, matcher_factory=lambda config: matcher)
+    asyncio.run(manager.async_load())
+    asyncio.run(manager.async_sync_vehicle("vehicle-1", days=1, now=NOW))
+    journeys = _sorted_journeys(manager)
+    merged = asyncio.run(
+        manager.async_merge_journeys([journeys[0]["id"], journeys[1]["id"]])
+    )
+
+    partial = asyncio.run(manager.async_match_journey(merged["id"]))
+    assert partial["result"]["status"] == "partial"
+    assert [item["status"] for item in partial["result"]["legs"]] == [
+        "matched",
+        "failed",
+    ]
+    assert partial["result"]["legs"][1]["error"] == "connection_failed"
+    partial_journey = partial["journey"]
+    assert partial_journey["matching"]["status"] == "partial"
+    assert partial_journey["legs"][0]["matching"]["status"] == "matched"
+    assert partial_journey["legs"][1]["matching"]["status"] == "unmatched"
+    assert partial_journey["legs"][0]["distance_m"] == 2500.0
+    assert partial_journey["legs"][1]["distance_source"] == "gps"
+    assert len(matcher.calls) == 2
+
+    retried = asyncio.run(manager.async_match_journey(merged["id"]))
+    assert retried["result"]["status"] == "matched"
+    assert [item["status"] for item in retried["result"]["legs"]] == [
+        "cached",
+        "matched",
+    ]
+    assert len(matcher.calls) == 3
+    complete = retried["journey"]
+    assert complete["distance_m"] == 4000.0
+    assert complete["electric_consumption_kwh_100km"] == 225.0
+
+    failed = asyncio.run(manager.async_match_journey(merged["id"], force=True))
+    assert failed["result"]["status"] == "failed"
+    assert failed["result"]["legs"][0]["error"] == "auth_failed"
+    assert failed["result"]["legs"][1]["error"] == "auth_failed"
+    assert len(matcher.calls) == 4
+    preserved = failed["journey"]
+    assert preserved["matching"]["all_matched"] is True
+    assert preserved["distance_m"] == 4000.0
+    assert preserved["electric_consumption_kwh_100km"] == 225.0
+
+
+def test_split_leg_invalidates_old_match_and_disabled_matching_raises() -> None:
+    data = {
+        ROLE_TRACKER: [
+            _tracker_point(_at(0), 50.0),
+            _tracker_point(_at(5), 50.01),
+            _tracker_point(_at(10), 50.02),
+            _tracker_point(_at(15), 50.03),
+            _tracker_point(_at(20), 50.04),
+        ],
+        ROLE_BATTERY_LEVEL: [
+            _value_point(_at(0), 90.0),
+            _value_point(_at(5), 88.0),
+            _value_point(_at(10), 86.0),
+            _value_point(_at(15), 84.0),
+            _value_point(_at(20), 82.0),
+        ],
+    }
+    hass = FakeHass(
+        [FakeSubentry(with_odometer=False)],
+        options=MATCHING_OPTIONS,
+    )
+    matcher = FakeMatcher(default=_match_result(4000.0))
+    manager, _ = _manager(
+        client=FakeClient(data),
+        hass=hass,
+        matcher_factory=lambda config: matcher,
+    )
+    asyncio.run(manager.async_load())
+    asyncio.run(manager.async_sync_vehicle("vehicle-1", days=1, now=NOW))
+    journey = _sorted_journeys(manager)[0]
+    detail = manager.get_journey(journey["id"])
+    leg = detail["legs"][0]
+
+    asyncio.run(manager.async_match_journey(journey["id"]))
+    assert manager.get_journey(journey["id"])["matching"]["all_matched"] is True
+
+    created = asyncio.run(
+        manager.async_split_leg(journey["id"], leg["id"], split_at=_at(11).isoformat())
+    )
+    assert len(created) == 2
+    assert all(item["matching"]["status"] == "unmatched" for item in created)
+    listed = _sorted_journeys(manager)
+    assert all(item["matching"]["legs_matched"] == 0 for item in listed)
+    assert all(item["distance_source"] == "gps" for item in listed)
+    assert len(matcher.calls) == 1
+
+    hass.config_entries.entry.options[CONF_MATCHING_ENABLED] = False
+    with pytest.raises(MatchingDisabledError):
+        asyncio.run(manager.async_match_journey(listed[0]["id"]))
+
+
+def test_manager_matcher_passes_verify_ssl_to_home_assistant_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hass = FakeHass(
+        options={**MATCHING_OPTIONS, "matching_verify_ssl": False},
+    )
+    manager, _ = _manager(hass=hass)
+    captured: dict[str, Any] = {}
+
+    def fake_session(hass_arg: Any, verify_ssl: bool = True) -> Any:
+        captured["hass"] = hass_arg
+        captured["verify_ssl"] = verify_ssl
+        return object()
+
+    monkeypatch.setattr(manager_module, "async_get_clientsession", fake_session)
+    config = manager._matching_config()  # noqa: SLF001
+    matcher = manager._matcher(config)  # noqa: SLF001
+
+    assert captured == {"hass": hass, "verify_ssl": False}
+    assert isinstance(matcher, MapMatcher)
+    assert matcher.config.verify_ssl is False
