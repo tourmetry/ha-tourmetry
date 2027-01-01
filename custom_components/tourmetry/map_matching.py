@@ -32,6 +32,7 @@ from .const import (
     MATCHING_MAX_GEOMETRY_DISTANCE_RATIO,
     MATCHING_MAX_POINTS,
     MATCHING_MAX_RAW_DISTANCE_RATIO,
+    MATCHING_MAX_SEGMENT_M,
     MATCHING_MIN_GEOMETRY_DISTANCE_RATIO,
     MATCHING_MIN_RAW_DISTANCE_RATIO,
     MATCHING_PROVIDER_OSRM,
@@ -238,6 +239,66 @@ def downsample_points(
         sampled.append(deduplicated[index])
         last_index = index
     return sampled
+
+
+def _interpolate_segment(
+    first: tuple[float, float],
+    second: tuple[float, float],
+    max_segment_m: float,
+) -> list[tuple[float, float]]:
+    distance_m = _haversine_m(first, second)
+    if distance_m <= max_segment_m:
+        return []
+    pieces = math.ceil(distance_m / max_segment_m)
+    return [
+        (
+            first[0] + (second[0] - first[0]) * step / pieces,
+            first[1] + (second[1] - first[1]) * step / pieces,
+        )
+        for step in range(1, pieces)
+    ]
+
+
+def densify_points(
+    points: Sequence[tuple[float, float]],
+    *,
+    max_segment_m: float = MATCHING_MAX_SEGMENT_M,
+) -> list[tuple[float, float]]:
+    """Subdivide long straight segments so provider breakage limits are met."""
+    result: list[tuple[float, float]] = []
+    for index, point in enumerate(points):
+        if not result or point != result[-1]:
+            result.append(point)
+        if index + 1 < len(points):
+            result.extend(_interpolate_segment(point, points[index + 1], max_segment_m))
+    return result
+
+
+def build_matching_chunks(
+    points: Sequence[tuple[float, float]],
+    *,
+    max_points: int = MATCHING_MAX_POINTS,
+    max_segment_m: float = MATCHING_MAX_SEGMENT_M,
+) -> list[list[tuple[float, float]]]:
+    """Build overlapping provider requests with dense, bounded point spacing."""
+    base_points = downsample_points(points, max_points=max_points)
+    dense_points = densify_points(base_points, max_segment_m=max_segment_m)
+    if len(dense_points) < 2:
+        return []
+    if len(dense_points) <= max_points:
+        return [dense_points]
+
+    chunks: list[list[tuple[float, float]]] = []
+    start = 0
+    while start < len(dense_points) - 1:
+        end = min(start + max_points, len(dense_points))
+        chunk = dense_points[start:end]
+        if len(chunk) >= 2:
+            chunks.append(chunk)
+        if end >= len(dense_points):
+            break
+        start = end - 1
+    return chunks
 
 
 def _decode_polyline_value(encoded: str, index: int) -> tuple[int, int]:
@@ -593,19 +654,61 @@ class MapMatcher:
                 "Track has fewer than two valid points",
             )
 
-        sampled = downsample_points(raw_points)
-        if self.config.provider == MATCHING_PROVIDER_VALHALLA:
-            result = await self._async_valhalla(sampled)
-        elif self.config.provider == MATCHING_PROVIDER_OSRM:
-            result = await self._async_osrm(sampled)
-        else:
+        if self.config.provider not in (
+            MATCHING_PROVIDER_VALHALLA,
+            MATCHING_PROVIDER_OSRM,
+        ):
             raise MapMatchingError(
                 "matching_not_configured",
                 "Unsupported map matching provider",
             )
 
+        chunks = build_matching_chunks(raw_points)
+        if not chunks:
+            raise MapMatchingError(
+                "insufficient_track",
+                "Track has fewer than two distinct valid points",
+            )
+
+        results: list[MatchResult] = []
+        for chunk in chunks:
+            if self.config.provider == MATCHING_PROVIDER_VALHALLA:
+                results.append(await self._async_valhalla(chunk))
+            else:
+                results.append(await self._async_osrm(chunk))
+
+        result = self._combine_results(results, self.config.provider)
         _validate_match_result(result, raw_points)
         return result
+
+    @staticmethod
+    def _combine_results(
+        results: Sequence[MatchResult],
+        provider: str,
+    ) -> MatchResult:
+        geometry: list[tuple[float, float]] = []
+        distance_m = 0.0
+        path_distance_m = 0.0
+        path_count = 0
+        for result in results:
+            distance_m += result.distance_m
+            path_count += result.path_count
+            path_distance_m += (
+                result.path_distance_m
+                if result.path_distance_m is not None
+                else _path_distance_m(result.geometry)
+            )
+            if geometry and geometry[-1] == result.geometry[0]:
+                geometry.extend(result.geometry[1:])
+            else:
+                geometry.extend(result.geometry)
+        return MatchResult(
+            geometry=tuple(geometry),
+            distance_m=distance_m,
+            provider=provider,
+            path_distance_m=path_distance_m,
+            path_count=path_count,
+        )
 
     async def _async_valhalla(
         self,

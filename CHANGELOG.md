@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.5.3] - 2027-01-01
+
+### Fixed
+
+- Long and sparse GPS traces are now densified before map matching so consecutive request points are at most 1 km apart, staying below Valhalla's default breakage distance instead of returning only isolated fragments
+- Tracks longer than the provider limit are split into overlapping requests of at most 100 points each; returned geometries and distances are combined into one leg match
+- Matching algorithm version bumped so older incomplete cached matches are invalidated automatically
+
+### Added
+
+- Tests for point densification, overlapping provider chunks and combining multi-request Valhalla results
+
 ## [0.5.2] - 2027-01-01
 
 ### Fixed

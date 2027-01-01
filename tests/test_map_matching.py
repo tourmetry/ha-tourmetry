@@ -27,9 +27,12 @@ from custom_components.tourmetry.map_matching import (
     MapMatchingError,
     MatchingConfig,
     MatchResult,
+    _haversine_m,
     _path_distance_m,
     _validate_match_result,
+    build_matching_chunks,
     decode_polyline,
+    densify_points,
     downsample_points,
     endpoint_drift_tolerance_m,
     matching_config_signature,
@@ -509,3 +512,87 @@ def test_valhalla_combines_discontinuity_paths_from_alternates() -> None:
     # The straight gap between both paths must not count as matched geometry.
     full_geometry_distance = _path_distance_m(result.geometry)
     assert full_geometry_distance > result.distance_m * 2
+
+
+class ValhallaEchoSession:
+    """Fake Valhalla session returning the exact requested shape as route."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        params: dict[str, str] | None = None,
+        json: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> FakeResponse:
+        self.calls.append(
+            {
+                "method": method,
+                "url": url,
+                "params": params,
+                "json": json,
+                "headers": headers,
+            }
+        )
+        points = [(item["lat"], item["lon"]) for item in (json or {}).get("shape", [])]
+        length_km = _path_distance_m(points) / 1000.0
+        body = {
+            "trip": {
+                "legs": [
+                    {
+                        "shape": _encode_polyline(points),
+                        "summary": {"length": length_km},
+                    }
+                ]
+            }
+        }
+        return FakeResponse(200, body)
+
+
+def test_densify_and_chunks_for_sparse_long_tracks() -> None:
+    # Short segments are already below the breakage spacing and stay unchanged.
+    assert densify_points(RAW_POINTS) == RAW_POINTS
+
+    sparse = [(50.0, 9.0), (50.0, 9.04)]
+    dense = densify_points(sparse, max_segment_m=1000.0)
+    assert dense[0] == sparse[0]
+    assert dense[-1] == sparse[-1]
+    assert len(dense) == 4
+    for first, second in zip(dense, dense[1:], strict=False):
+        assert _haversine_m(first, second) <= 1000.0
+    assert dense[1] == pytest.approx((50.0, 9.013333333333334))
+
+    raw = [(50.0 + index * 0.02, 9.0) for index in range(51)]
+    chunks = build_matching_chunks(raw)
+    assert len(chunks) == 2
+    assert all(2 <= len(chunk) <= 100 for chunk in chunks)
+    assert chunks[0][0] == raw[0]
+    assert chunks[0][-1] == chunks[1][0]
+    assert chunks[-1][-1] == raw[-1]
+    for chunk in chunks:
+        for first, second in zip(chunk, chunk[1:], strict=False):
+            assert _haversine_m(first, second) <= 1000.0
+
+
+def test_valhalla_long_track_is_split_into_requests_and_combined() -> None:
+    raw = [(50.0 + index * 0.02, 9.0) for index in range(51)]
+    session = ValhallaEchoSession()
+    matcher = MapMatcher(_valhalla_config(), session)
+
+    result = asyncio.run(matcher.async_match(raw))
+
+    assert len(session.calls) == 2
+    sent_shapes = [call["json"]["shape"] for call in session.calls]
+    assert all(2 <= len(shape) <= 100 for shape in sent_shapes)
+    assert sent_shapes[0][-1] == sent_shapes[1][0]
+    assert sent_shapes[0][0] == {"lat": raw[0][0], "lon": raw[0][1]}
+    assert sent_shapes[1][-1] == {"lat": raw[-1][0], "lon": raw[-1][1]}
+    assert result.path_count == 2
+    assert result.distance_m == pytest.approx(_path_distance_m(raw), rel=0.01)
+    assert result.path_distance_m == pytest.approx(_path_distance_m(raw), rel=0.01)
+    assert result.geometry[0] == pytest.approx(raw[0], abs=1e-5)
+    assert result.geometry[-1] == pytest.approx(raw[-1], abs=1e-5)
