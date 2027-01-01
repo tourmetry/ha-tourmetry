@@ -463,6 +463,33 @@ async def test_trip_sync_merge_split_and_persistence(
         assert journeys[0]["electric_energy_kwh"] == 3.6
         assert journeys[0]["electric_consumption_kwh_100km"] == 180.0
 
+        filtered_length = await client.get(
+            f"/api/tourmetry/vehicles/{vehicle_id}/journeys",
+            params={"min_distance_m": "2500"},
+        )
+        assert filtered_length.status == 200
+        filtered_length_payload = await filtered_length.json()
+        assert filtered_length_payload["total"] == 2
+        assert all(
+            item["distance_m"] >= 2500 for item in filtered_length_payload["journeys"]
+        )
+
+        filtered_date = await client.get(
+            f"/api/tourmetry/vehicles/{vehicle_id}/journeys",
+            params={"from": at(30).isoformat(), "to": at(55).isoformat()},
+        )
+        assert filtered_date.status == 200
+        filtered_date_payload = await filtered_date.json()
+        assert filtered_date_payload["total"] == 1
+        assert filtered_date_payload["journeys"][0]["start"] == at(30).isoformat()
+
+        invalid_filter = await client.get(
+            f"/api/tourmetry/vehicles/{vehicle_id}/journeys",
+            params={"from": at(40).isoformat(), "to": at(30).isoformat()},
+        )
+        assert invalid_filter.status == 400
+        assert (await invalid_filter.json())["error"] == "invalid_filter"
+
         detail_response = await client.get(
             f"/api/tourmetry/journeys/{journeys[0]['id']}"
         )

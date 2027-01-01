@@ -34270,7 +34270,7 @@ var wY = "tourmetry-route", TY = "tourmetry-route-casing", EY = "tourmetry-route
 	}
 }, 
 // src/tourmetry-panel.ts
-sX = "https://github.com/tourmetry/ha-tourmetry", cX = "0.6.0", lX = 20, uX = 200, dX = 240, fX = {
+sX = "https://github.com/tourmetry/ha-tourmetry", cX = "0.7.0", lX = 20, uX = 200, dX = 240, fX = {
 	style: "openfreemap_liberty",
 	style_url: "https://tiles.openfreemap.org/styles/liberty",
 	attribution: "OpenFreeMap · © OpenMapTiles · Data from OpenStreetMap",
@@ -34351,6 +34351,18 @@ sX = "https://github.com/tourmetry/ha-tourmetry", cX = "0.6.0", lX = 20, uX = 20
 		tripsLoadMore: "Weitere Fahrten laden",
 		tripsLoadingMore: "Weitere Fahrten werden geladen …",
 		tripsCount: (e, t) => `${e} von ${t} Fahrten`,
+		tripsNoMatches: "Keine Fahrten für die aktuellen Filter.",
+		filterFrom: "Datum von",
+		filterTo: "Datum bis",
+		filterLengthFrom: (e) => `Länge von (${e})`,
+		filterLengthTo: (e) => `Länge bis (${e})`,
+		filterApply: "Anwenden",
+		filterReset: "Zurücksetzen",
+		filterErrors: {
+			invalid_date_range: "„Datum von“ darf nicht nach „Datum bis“ liegen.",
+			invalid_length: "Gib für die Länge eine gültige nicht-negative Zahl ein.",
+			invalid_length_range: "„Länge von“ darf nicht größer als „Länge bis“ sein."
+		},
 		mapLabel: "Karte der ausgewählten Fahrt",
 		mapStart: "Start",
 		mapEnd: "Ziel",
@@ -34525,6 +34537,18 @@ sX = "https://github.com/tourmetry/ha-tourmetry", cX = "0.6.0", lX = 20, uX = 20
 		tripsLoadMore: "Load more trips",
 		tripsLoadingMore: "Loading more trips …",
 		tripsCount: (e, t) => `${e} of ${t} trips`,
+		tripsNoMatches: "No trips match the current filters.",
+		filterFrom: "Date from",
+		filterTo: "Date to",
+		filterLengthFrom: (e) => `Length from (${e})`,
+		filterLengthTo: (e) => `Length to (${e})`,
+		filterApply: "Apply",
+		filterReset: "Reset",
+		filterErrors: {
+			invalid_date_range: "“Date from” must not be after “Date to”.",
+			invalid_length: "Enter a valid non-negative number for the length.",
+			invalid_length_range: "“Length from” must not exceed “Length to”."
+		},
 		mapLabel: "Map of the selected trip",
 		mapStart: "Start",
 		mapEnd: "Destination",
@@ -34728,6 +34752,11 @@ var SX = he`
 		_journeysLoading: { state: !0 },
 		_journeysLoadingMore: { state: !0 },
 		_journeysError: { state: !0 },
+		_filterFrom: { state: !0 },
+		_filterTo: { state: !0 },
+		_filterMin: { state: !0 },
+		_filterMax: { state: !0 },
+		_filterError: { state: !0 },
 		_journeysTotal: { state: !0 },
 		_journeysHasMore: { state: !0 },
 		_lastSync: { state: !0 },
@@ -34763,6 +34792,7 @@ var SX = he`
 	_tripMapContainer;
 	_appliedMapJourney;
 	_appliedMapStateKey;
+	_appliedJourneyFilters = {};
 	_autoSyncAttempted = /* @__PURE__ */ new Set();
 	_autoMatchAttempted = /* @__PURE__ */ new Set();
 	_matchingReady() {
@@ -35439,6 +35469,62 @@ var SX = he`
       margin: 0;
       color: var(--tm-muted);
       font-size: 0.88rem;
+    }
+
+    .trip-filters {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border: 1px solid var(--tm-border);
+      border-radius: 12px;
+      background: color-mix(
+        in srgb,
+        var(--primary-background-color, #f3f6f8) 55%,
+        transparent
+      );
+    }
+
+    .filter-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 8px 10px;
+    }
+
+    .filter-field {
+      display: grid;
+      gap: 3px;
+      min-width: 104px;
+      color: var(--tm-muted);
+      font-size: 0.7rem;
+      font-weight: 700;
+    }
+
+    .filter-input {
+      min-height: 32px;
+      padding: 4px 8px;
+      border: 1px solid var(--tm-border);
+      border-radius: 10px;
+      background: var(--card-background-color, #ffffff);
+      color: var(--primary-text-color, #1f2933);
+      font: inherit;
+      font-size: 0.8rem;
+    }
+
+    .filter-input-number {
+      width: 112px;
+    }
+
+    .filter-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-left: auto;
+    }
+
+    .filter-error {
+      margin: 8px 0 0;
+      color: var(--error-color, #b3261e);
+      font-size: 0.8rem;
     }
 
     .trips-status {
@@ -36612,6 +36698,52 @@ var SX = he`
 		let t = this._selectedVehicleId !== e;
 		this._selectedVehicleId = e, t && (this._selectedJourneyId = void 0, this._journeyDetail = void 0, this._journeyDetailError = !1, this._journeyActionError = !1, this._journeyMatchingErrors = [], this._journeys = void 0, this._journeysTotal = void 0, this._journeysHasMore = !1, this._journeysLoadingMore = !1, this._lastSync = void 0, this._splitPointLegId = void 0, this._splitPointValue = void 0, this._cancelMapSplit(), this._mapRequestId++, this._mapJourney = void 0, this._mapLoading = !1, this._mapFallback = !1), await this._loadJourneys(e, !0);
 	}
+	_lengthUnitLabel() {
+		return this._imperial() ? "mi" : "km";
+	}
+	_journeyQuery(e, t) {
+		let n = new URLSearchParams({
+			limit: String(e),
+			offset: String(t)
+		}), r = this._appliedJourneyFilters;
+		return r.from && n.set("from", r.from), r.to && n.set("to", r.to), typeof r.minDistanceM == "number" && n.set("min_distance_m", String(r.minDistanceM)), typeof r.maxDistanceM == "number" && n.set("max_distance_m", String(r.maxDistanceM)), n.toString();
+	}
+	_hasActiveJourneyFilters() {
+		let e = this._appliedJourneyFilters;
+		return !!(e.from || e.to || typeof e.minDistanceM == "number" || typeof e.maxDistanceM == "number");
+	}
+	_localDateBoundaryIso(e, t) {
+		if (!e) return null;
+		let n = e.split("-").map(Number);
+		if (n.length !== 3 || n.some((e) => !Number.isFinite(e))) return null;
+		let r = new Date(n[0], n[1] - 1, n[2], 0, 0, 0, 0);
+		return Number.isNaN(r.getTime()) ? null : (t && r.setDate(r.getDate() + 1), r.toISOString());
+	}
+	_parseFilterLength(e) {
+		let t = e.trim().replace(",", ".");
+		if (!t) return null;
+		let n = Number(t);
+		if (!(!Number.isFinite(n) || n < 0)) return n * (this._imperial() ? 1609.344 : 1e3);
+	}
+	_buildJourneyFilterParams() {
+		let e = (this._filterFrom ?? "").trim(), t = (this._filterTo ?? "").trim();
+		if (e && t && e > t) return { error: "invalid_date_range" };
+		let n = e ? this._localDateBoundaryIso(e, !1) : null, r = t ? this._localDateBoundaryIso(t, !0) : null;
+		if (e && !n || t && !r) return { error: "invalid_date_range" };
+		let i = this._parseFilterLength(this._filterMin ?? ""), a = this._parseFilterLength(this._filterMax ?? "");
+		if (i === void 0 || a === void 0) return { error: "invalid_length" };
+		if (typeof i == "number" && typeof a == "number" && i > a) return { error: "invalid_length_range" };
+		let o = {};
+		return n && (o.from = n), r && (o.to = r), typeof i == "number" && (o.minDistanceM = i), typeof a == "number" && (o.maxDistanceM = a), { filters: o };
+	}
+	async _applyJourneyFilters() {
+		if (this._journeysLoading === !0 || this._syncRunning === !0 || this._journeyActionRunning === !0 || this._journeyMatchingRunning === !0) return;
+		let e = this._buildJourneyFilterParams();
+		e.error || !e.filters ? this._filterError = e.error ?? "invalid_date_range" : (this._appliedJourneyFilters = e.filters, this._filterError = void 0, this._selectedVehicleId && await this._loadJourneys(this._selectedVehicleId, !1, lX));
+	}
+	async _resetJourneyFilters() {
+		this._journeysLoading !== !0 && this._syncRunning !== !0 && this._journeyActionRunning !== !0 && this._journeyMatchingRunning !== !0 && (this._filterFrom = "", this._filterTo = "", this._filterMin = "", this._filterMax = "", this._filterError = void 0, this._appliedJourneyFilters = {}, this._selectedVehicleId && await this._loadJourneys(this._selectedVehicleId, !1, lX));
+	}
 	async _loadJourneys(e, t = !1, n = lX) {
 		let r = ++this._journeysRequestId;
 		this._journeysLoading = !0, this._journeysLoadingMore = !1, this._journeysError = !1;
@@ -36622,7 +36754,7 @@ var SX = he`
 		}
 		let a = !1;
 		try {
-			let t = await i.call(this.hass, "GET", `tourmetry/vehicles/${encodeURIComponent(e)}/journeys?limit=${n}&offset=0`);
+			let t = await i.call(this.hass, "GET", `tourmetry/vehicles/${encodeURIComponent(e)}/journeys?${this._journeyQuery(n, 0)}`);
 			if (r !== this._journeysRequestId || this._selectedVehicleId !== e) return;
 			if (t?.error) throw Error(t.error);
 			let a = Array.isArray(t?.journeys) ? t.journeys : [], o = typeof t?.total == "number" ? t.total : a.length;
@@ -36671,7 +36803,7 @@ var SX = he`
 		let n = this._journeysRequestId, r = this._journeys?.length ?? 0;
 		this._journeysLoadingMore = !0, this._journeysError = !1;
 		try {
-			let i = await t.call(this.hass, "GET", `tourmetry/vehicles/${encodeURIComponent(e)}/journeys?limit=${lX}&offset=${r}`);
+			let i = await t.call(this.hass, "GET", `tourmetry/vehicles/${encodeURIComponent(e)}/journeys?${this._journeyQuery(lX, r)}`);
 			if (n !== this._journeysRequestId || this._selectedVehicleId !== e) return;
 			if (i?.error) throw Error(i.error);
 			let a = Array.isArray(i?.journeys) ? i.journeys : [], o = this._journeys ?? [], s = new Set(o.map((e) => e.id)), c = a.filter((e) => !s.has(e.id));
@@ -37507,6 +37639,79 @@ var SX = he`
       </div>
     `;
 	}
+	_renderFilters() {
+		let e = this.copy, t = this._lengthUnitLabel(), n = this._journeysLoading === !0 || this._syncRunning === !0 || this._journeyActionRunning === !0 || this._journeyMatchingRunning === !0, r = this._filterError ? e.filterErrors[this._filterError] ?? e.filterErrors.invalid_date_range : null, i = (e, t) => {
+			let n = t.target?.value ?? "";
+			this[e] = n, this._filterError &&= void 0;
+		};
+		return A`
+      <div class="trip-filters">
+        <div class="filter-row">
+          <label class="filter-field">
+            <span>${e.filterFrom}</span>
+            <input
+              class="filter-input"
+              type="date"
+              .value=${this._filterFrom ?? ""}
+              @input=${(e) => i("_filterFrom", e)}
+            />
+          </label>
+          <label class="filter-field">
+            <span>${e.filterTo}</span>
+            <input
+              class="filter-input"
+              type="date"
+              .value=${this._filterTo ?? ""}
+              @input=${(e) => i("_filterTo", e)}
+            />
+          </label>
+          <label class="filter-field">
+            <span>${e.filterLengthFrom(t)}</span>
+            <input
+              class="filter-input filter-input-number"
+              type="number"
+              min="0"
+              step="0.1"
+              inputmode="decimal"
+              .value=${this._filterMin ?? ""}
+              @input=${(e) => i("_filterMin", e)}
+            />
+          </label>
+          <label class="filter-field">
+            <span>${e.filterLengthTo(t)}</span>
+            <input
+              class="filter-input filter-input-number"
+              type="number"
+              min="0"
+              step="0.1"
+              inputmode="decimal"
+              .value=${this._filterMax ?? ""}
+              @input=${(e) => i("_filterMax", e)}
+            />
+          </label>
+          <div class="filter-actions">
+            <button
+              class="ghost-button small-button"
+              type="button"
+              ?disabled=${n}
+              @click=${() => void this._applyJourneyFilters()}
+            >
+              ${e.filterApply}
+            </button>
+            <button
+              class="ghost-button small-button"
+              type="button"
+              ?disabled=${n}
+              @click=${() => void this._resetJourneyFilters()}
+            >
+              ${e.filterReset}
+            </button>
+          </div>
+        </div>
+        ${r ? A`<p class="filter-error">${r}</p>` : j}
+      </div>
+    `;
+	}
 	_renderJourneys() {
 		let e = this.copy, t = this._selectedVehicleId, n = this._journeys ?? [], r = this._syncRunning === !0 || this._journeyActionRunning === !0 || this._journeyMatchingRunning === !0, i = this._selectedJourneyId !== void 0 && n.some((e) => e.id === this._selectedJourneyId), a = A`
       <div class="trips-head">
@@ -37522,6 +37727,7 @@ var SX = he`
               </button>
             ` : j}
       </div>
+      ${t ? this._renderFilters() : j}
     `;
 		if (!t) return A`
         <div class="trips-panel">
@@ -37549,7 +37755,9 @@ var SX = he`
         <div class="trips-panel">
           ${a}
           <div class="trips-empty">
-            <p>${e.tripsEmpty}</p>
+            <p>
+              ${this._hasActiveJourneyFilters() ? e.tripsNoMatches : e.tripsEmpty}
+            </p>
           </div>
         </div>
       `;

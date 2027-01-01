@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import math
+from datetime import UTC, datetime
 from typing import Any
 
 from homeassistant.components.http import HomeAssistantView
@@ -20,6 +22,7 @@ from .const import (
 )
 from .influx import InfluxError
 from .manager import (
+    JourneyFilterError,
     JourneyNotFoundError,
     JourneyOperationError,
     MatchingDisabledError,
@@ -31,6 +34,28 @@ from .manager import (
 from .map_matching import resolve_matching_settings
 from .map_settings import resolve_map_settings
 from .models import EntityBinding
+
+
+def _parse_filter_timestamp(value: str) -> datetime:
+    """Parse an ISO timestamp query parameter into an aware UTC datetime."""
+    try:
+        parsed = datetime.fromisoformat(value)
+    except (TypeError, ValueError) as err:
+        raise JourneyFilterError("Invalid date filter") from err
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+def _parse_filter_distance(value: str, name: str) -> float:
+    """Parse a non-negative finite distance filter in meters."""
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError) as err:
+        raise JourneyFilterError(f"Invalid {name}") from err
+    if not math.isfinite(parsed) or parsed < 0:
+        raise JourneyFilterError(f"Invalid {name}")
+    return parsed
 
 
 def _find_vehicle(hass: Any, vehicle_id: str) -> tuple[Any, Any] | None:
@@ -206,9 +231,49 @@ class TourmetryJourneysView(HomeAssistantView):
             return self.json({"error": "invalid_pagination"}, status_code=400)
 
         try:
-            result = manager.list_journeys(vehicle_id, limit=limit, offset=offset)
+            raw_from = request.query.get("from")
+            raw_to = request.query.get("to")
+            raw_min = request.query.get("min_distance_m")
+            raw_max = request.query.get("max_distance_m")
+            start = _parse_filter_timestamp(raw_from) if raw_from else None
+            end = _parse_filter_timestamp(raw_to) if raw_to else None
+            min_distance_m = (
+                _parse_filter_distance(raw_min, "min_distance_m")
+                if raw_min not in (None, "")
+                else None
+            )
+            max_distance_m = (
+                _parse_filter_distance(raw_max, "max_distance_m")
+                if raw_max not in (None, "")
+                else None
+            )
+            if start is not None and end is not None and start >= end:
+                raise JourneyFilterError("Date filter start must be before end")
+            if (
+                min_distance_m is not None
+                and max_distance_m is not None
+                and min_distance_m > max_distance_m
+            ):
+                raise JourneyFilterError(
+                    "Minimum distance must not exceed maximum distance"
+                )
+        except JourneyFilterError:
+            return self.json({"error": "invalid_filter"}, status_code=400)
+
+        try:
+            result = manager.list_journeys(
+                vehicle_id,
+                limit=limit,
+                offset=offset,
+                start=start,
+                end=end,
+                min_distance_m=min_distance_m,
+                max_distance_m=max_distance_m,
+            )
         except VehicleNotFoundError:
             return self.json({"error": "vehicle_not_found"}, status_code=404)
+        except JourneyFilterError:
+            return self.json({"error": "invalid_filter"}, status_code=400)
         except JourneyOperationError:
             return self.json({"error": "invalid_pagination"}, status_code=400)
 

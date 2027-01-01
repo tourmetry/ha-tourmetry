@@ -6,7 +6,7 @@ from typing import Final
 
 DOMAIN: Final = "tourmetry"
 BRAND_NAME: Final = "TourMetry"
-VERSION: Final = "0.6.0"
+VERSION: Final = "0.7.0"
 
 REPOSITORY_URL: Final = "https://github.com/tourmetry/ha-tourmetry"
 

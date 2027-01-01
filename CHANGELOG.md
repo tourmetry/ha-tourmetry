@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.7.0] - 2027-01-01
+
+### Added
+
+- Server-side trip filters in the panel: date range from/to and length range from/to, combined with AND
+- Date filter uses local calendar days of the journey start (inclusive boundaries converted to UTC)
+- Length filter uses the effective total journey distance: merged journeys are filtered by their whole distance, single-leg journeys by their leg distance
+- Filter bar with **Apply** and **Reset**, metric/imperial input units, validation messages and a dedicated no-matches state
+- Filtered pagination: `total`, `has_more` and “load more” respect active filters; changing filters reloads from page 1 and keeps filters across vehicle switches
+- `GET /api/tourmetry/vehicles/{vehicle_id}/journeys` accepts `from`, `to`, `min_distance_m` and `max_distance_m`; invalid values return `400 invalid_filter`
+
+### Tests
+
+- Manager, API and real Home Assistant tests for date, length, combined filters, pagination and invalid filter values
+- Frontend filter bar covered by TypeScript build and smoke testing
+
 ## [0.6.0] - 2027-01-01
 
 ### Added

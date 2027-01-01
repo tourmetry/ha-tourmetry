@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -71,6 +72,10 @@ class JourneyNotFoundError(TourmetryManagerError):
 
 class JourneyOperationError(TourmetryManagerError):
     """Raised when a journey operation is not allowed."""
+
+
+class JourneyFilterError(JourneyOperationError):
+    """Raised when journey list filters are invalid."""
 
 
 class MatchingDisabledError(JourneyOperationError):
@@ -1035,14 +1040,38 @@ class TourmetryManager:
         *,
         limit: int = DEFAULT_JOURNEY_PAGE_SIZE,
         offset: int = 0,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        min_distance_m: float | None = None,
+        max_distance_m: float | None = None,
     ) -> dict[str, Any]:
-        """Return one page of journeys (newest first) for one or all vehicles."""
+        """Return one filtered page of journeys (newest first)."""
         if not 1 <= limit <= MAX_JOURNEY_PAGE_SIZE:
             raise JourneyOperationError(
                 f"Limit must be between 1 and {MAX_JOURNEY_PAGE_SIZE}"
             )
         if offset < 0:
             raise JourneyOperationError("Offset must not be negative")
+
+        if start is not None and start.tzinfo is None:
+            start = start.replace(tzinfo=UTC)
+        if end is not None and end.tzinfo is None:
+            end = end.replace(tzinfo=UTC)
+        if start is not None and end is not None and start >= end:
+            raise JourneyFilterError("Start of date filter must be before its end")
+        for value in (min_distance_m, max_distance_m):
+            if value is not None and (not math.isfinite(value) or value < 0):
+                raise JourneyFilterError(
+                    "Distance filter values must be finite and non-negative"
+                )
+        if (
+            min_distance_m is not None
+            and max_distance_m is not None
+            and min_distance_m > max_distance_m
+        ):
+            raise JourneyFilterError(
+                "Minimum distance must not exceed maximum distance"
+            )
 
         vehicles = self._get_vehicles()
         if vehicle_id is not None and vehicle_id not in vehicles:
@@ -1057,6 +1086,29 @@ class TourmetryManager:
             if state is None:
                 continue
             journeys.extend(self._all_vehicle_journeys(vehicle, state))
+
+        if start is not None or end is not None:
+            journeys = [
+                journey
+                for journey in journeys
+                if (
+                    (start is None or _parse_timestamp(journey["start"]) >= start)
+                    and (end is None or _parse_timestamp(journey["start"]) < end)
+                )
+            ]
+        if min_distance_m is not None or max_distance_m is not None:
+            filtered: list[dict[str, Any]] = []
+            for journey in journeys:
+                distance = journey.get("distance_m")
+                if not _is_number(distance):
+                    continue
+                distance_m = float(distance)
+                if min_distance_m is not None and distance_m < min_distance_m:
+                    continue
+                if max_distance_m is not None and distance_m > max_distance_m:
+                    continue
+                filtered.append(journey)
+            journeys = filtered
 
         journeys.sort(key=lambda journey: journey["start"], reverse=True)
         total = len(journeys)

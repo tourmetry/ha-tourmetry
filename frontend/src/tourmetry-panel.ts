@@ -252,6 +252,13 @@ interface MapSplitPreview {
 
 type MapSplitHint = "too_far" | "too_close";
 
+interface JourneyFilters {
+  from?: string;
+  to?: string;
+  minDistanceM?: number;
+  maxDistanceM?: number;
+}
+
 type Language = "de" | "en";
 
 interface Milestone {
@@ -297,6 +304,14 @@ interface Copy {
   tripsLoadMore: string;
   tripsLoadingMore: string;
   tripsCount: (loaded: number, total: number) => string;
+  tripsNoMatches: string;
+  filterFrom: string;
+  filterTo: string;
+  filterLengthFrom: (unit: string) => string;
+  filterLengthTo: (unit: string) => string;
+  filterApply: string;
+  filterReset: string;
+  filterErrors: Record<string, string>;
   mapLabel: string;
   mapStart: string;
   mapEnd: string;
@@ -396,7 +411,7 @@ interface Copy {
 }
 
 const REPOSITORY_URL = "https://github.com/tourmetry/ha-tourmetry";
-const DEFAULT_VERSION = "0.6.0";
+const DEFAULT_VERSION = "0.7.0";
 const JOURNEY_PAGE_SIZE = 20;
 const JOURNEY_MAX_PAGE_SIZE = 200;
 const STOP_NOTABLE_MIN_DURATION_S = 240;
@@ -491,6 +506,20 @@ const COPY: Record<Language, Copy> = {
     tripsLoadMore: "Weitere Fahrten laden",
     tripsLoadingMore: "Weitere Fahrten werden geladen …",
     tripsCount: (loaded, total) => `${loaded} von ${total} Fahrten`,
+    tripsNoMatches: "Keine Fahrten für die aktuellen Filter.",
+    filterFrom: "Datum von",
+    filterTo: "Datum bis",
+    filterLengthFrom: (unit) => `Länge von (${unit})`,
+    filterLengthTo: (unit) => `Länge bis (${unit})`,
+    filterApply: "Anwenden",
+    filterReset: "Zurücksetzen",
+    filterErrors: {
+      invalid_date_range:
+        "„Datum von“ darf nicht nach „Datum bis“ liegen.",
+      invalid_length: "Gib für die Länge eine gültige nicht-negative Zahl ein.",
+      invalid_length_range:
+        "„Länge von“ darf nicht größer als „Länge bis“ sein.",
+    },
     mapLabel: "Karte der ausgewählten Fahrt",
     mapStart: "Start",
     mapEnd: "Ziel",
@@ -704,6 +733,18 @@ const COPY: Record<Language, Copy> = {
     tripsLoadMore: "Load more trips",
     tripsLoadingMore: "Loading more trips …",
     tripsCount: (loaded, total) => `${loaded} of ${total} trips`,
+    tripsNoMatches: "No trips match the current filters.",
+    filterFrom: "Date from",
+    filterTo: "Date to",
+    filterLengthFrom: (unit) => `Length from (${unit})`,
+    filterLengthTo: (unit) => `Length to (${unit})`,
+    filterApply: "Apply",
+    filterReset: "Reset",
+    filterErrors: {
+      invalid_date_range: "“Date from” must not be after “Date to”.",
+      invalid_length: "Enter a valid non-negative number for the length.",
+      invalid_length_range: "“Length from” must not exceed “Length to”.",
+    },
     mapLabel: "Map of the selected trip",
     mapStart: "Start",
     mapEnd: "Destination",
@@ -958,6 +999,11 @@ export class TourmetryPanel extends LitElement {
     _journeysLoading: { state: true },
     _journeysLoadingMore: { state: true },
     _journeysError: { state: true },
+    _filterFrom: { state: true },
+    _filterTo: { state: true },
+    _filterMin: { state: true },
+    _filterMax: { state: true },
+    _filterError: { state: true },
     _journeysTotal: { state: true },
     _journeysHasMore: { state: true },
     _lastSync: { state: true },
@@ -994,6 +1040,11 @@ export class TourmetryPanel extends LitElement {
   declare _journeysLoading?: boolean;
   declare _journeysLoadingMore?: boolean;
   declare _journeysError?: boolean;
+  declare _filterFrom?: string;
+  declare _filterTo?: string;
+  declare _filterMin?: string;
+  declare _filterMax?: string;
+  declare _filterError?: string;
   declare _journeysTotal?: number;
   declare _journeysHasMore?: boolean;
   declare _lastSync?: string | null;
@@ -1029,6 +1080,7 @@ export class TourmetryPanel extends LitElement {
   private _tripMapContainer?: HTMLElement;
   private _appliedMapJourney?: JourneyDetailResponse;
   private _appliedMapStateKey?: string;
+  private _appliedJourneyFilters: JourneyFilters = {};
   private readonly _autoSyncAttempted = new Set<string>();
   private readonly _autoMatchAttempted = new Set<string>();
 
@@ -1879,6 +1931,62 @@ export class TourmetryPanel extends LitElement {
       margin: 0;
       color: var(--tm-muted);
       font-size: 0.88rem;
+    }
+
+    .trip-filters {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border: 1px solid var(--tm-border);
+      border-radius: 12px;
+      background: color-mix(
+        in srgb,
+        var(--primary-background-color, #f3f6f8) 55%,
+        transparent
+      );
+    }
+
+    .filter-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 8px 10px;
+    }
+
+    .filter-field {
+      display: grid;
+      gap: 3px;
+      min-width: 104px;
+      color: var(--tm-muted);
+      font-size: 0.7rem;
+      font-weight: 700;
+    }
+
+    .filter-input {
+      min-height: 32px;
+      padding: 4px 8px;
+      border: 1px solid var(--tm-border);
+      border-radius: 10px;
+      background: var(--card-background-color, #ffffff);
+      color: var(--primary-text-color, #1f2933);
+      font: inherit;
+      font-size: 0.8rem;
+    }
+
+    .filter-input-number {
+      width: 112px;
+    }
+
+    .filter-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-left: auto;
+    }
+
+    .filter-error {
+      margin: 8px 0 0;
+      color: var(--error-color, #b3261e);
+      font-size: 0.8rem;
     }
 
     .trips-status {
@@ -3210,6 +3318,162 @@ export class TourmetryPanel extends LitElement {
     await this._loadJourneys(vehicleId, true);
   }
 
+  private _lengthUnitLabel(): string {
+    return this._imperial() ? "mi" : "km";
+  }
+
+  private _journeyQuery(limit: number, offset: number): string {
+    const params = new URLSearchParams({
+      limit: String(limit),
+      offset: String(offset),
+    });
+    const filters = this._appliedJourneyFilters;
+    if (filters.from) {
+      params.set("from", filters.from);
+    }
+    if (filters.to) {
+      params.set("to", filters.to);
+    }
+    if (typeof filters.minDistanceM === "number") {
+      params.set("min_distance_m", String(filters.minDistanceM));
+    }
+    if (typeof filters.maxDistanceM === "number") {
+      params.set("max_distance_m", String(filters.maxDistanceM));
+    }
+    return params.toString();
+  }
+
+  private _hasActiveJourneyFilters(): boolean {
+    const filters = this._appliedJourneyFilters;
+    return Boolean(
+      filters.from ||
+        filters.to ||
+        typeof filters.minDistanceM === "number" ||
+        typeof filters.maxDistanceM === "number",
+    );
+  }
+
+  private _localDateBoundaryIso(value: string, addDay: boolean): string | null {
+    if (!value) {
+      return null;
+    }
+    const parts = value.split("-").map(Number);
+    if (parts.length !== 3 || parts.some((part) => !Number.isFinite(part))) {
+      return null;
+    }
+    const date = new Date(parts[0], parts[1] - 1, parts[2], 0, 0, 0, 0);
+    if (Number.isNaN(date.getTime())) {
+      return null;
+    }
+    if (addDay) {
+      date.setDate(date.getDate() + 1);
+    }
+    return date.toISOString();
+  }
+
+  private _parseFilterLength(value: string): number | null | undefined {
+    const text = value.trim().replace(",", ".");
+    if (!text) {
+      return null;
+    }
+    const parsed = Number(text);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      return undefined;
+    }
+    return parsed * (this._imperial() ? 1609.344 : 1000);
+  }
+
+  private _buildJourneyFilterParams(): {
+    filters?: JourneyFilters;
+    error?: string;
+  } {
+    const from = (this._filterFrom ?? "").trim();
+    const to = (this._filterTo ?? "").trim();
+    if (from && to && from > to) {
+      return { error: "invalid_date_range" };
+    }
+    const fromIso = from ? this._localDateBoundaryIso(from, false) : null;
+    const toIso = to ? this._localDateBoundaryIso(to, true) : null;
+    if ((from && !fromIso) || (to && !toIso)) {
+      return { error: "invalid_date_range" };
+    }
+    const minDistanceM = this._parseFilterLength(this._filterMin ?? "");
+    const maxDistanceM = this._parseFilterLength(this._filterMax ?? "");
+    if (minDistanceM === undefined || maxDistanceM === undefined) {
+      return { error: "invalid_length" };
+    }
+    if (
+      typeof minDistanceM === "number" &&
+      typeof maxDistanceM === "number" &&
+      minDistanceM > maxDistanceM
+    ) {
+      return { error: "invalid_length_range" };
+    }
+    const filters: JourneyFilters = {};
+    if (fromIso) {
+      filters.from = fromIso;
+    }
+    if (toIso) {
+      filters.to = toIso;
+    }
+    if (typeof minDistanceM === "number") {
+      filters.minDistanceM = minDistanceM;
+    }
+    if (typeof maxDistanceM === "number") {
+      filters.maxDistanceM = maxDistanceM;
+    }
+    return { filters };
+  }
+
+  private async _applyJourneyFilters(): Promise<void> {
+    if (
+      this._journeysLoading === true ||
+      this._syncRunning === true ||
+      this._journeyActionRunning === true ||
+      this._journeyMatchingRunning === true
+    ) {
+      return;
+    }
+    const built = this._buildJourneyFilterParams();
+    if (built.error || !built.filters) {
+      this._filterError = built.error ?? "invalid_date_range";
+      return;
+    }
+    this._appliedJourneyFilters = built.filters;
+    this._filterError = undefined;
+    if (this._selectedVehicleId) {
+      await this._loadJourneys(
+        this._selectedVehicleId,
+        false,
+        JOURNEY_PAGE_SIZE,
+      );
+    }
+  }
+
+  private async _resetJourneyFilters(): Promise<void> {
+    if (
+      this._journeysLoading === true ||
+      this._syncRunning === true ||
+      this._journeyActionRunning === true ||
+      this._journeyMatchingRunning === true
+    ) {
+      return;
+    }
+    this._filterFrom = "";
+    this._filterTo = "";
+    this._filterMin = "";
+    this._filterMax = "";
+    this._filterError = undefined;
+    this._appliedJourneyFilters = {};
+    if (this._selectedVehicleId) {
+      await this._loadJourneys(
+        this._selectedVehicleId,
+        false,
+        JOURNEY_PAGE_SIZE,
+      );
+    }
+  }
+
   private async _loadJourneys(
     vehicleId: string,
     allowAutoSync = false,
@@ -3239,7 +3503,7 @@ export class TourmetryPanel extends LitElement {
         "GET",
         `tourmetry/vehicles/${encodeURIComponent(
           vehicleId,
-        )}/journeys?limit=${limit}&offset=0`,
+        )}/journeys?${this._journeyQuery(limit, 0)}`,
       )) as JourneysResponse;
       if (
         requestId !== this._journeysRequestId ||
@@ -3405,7 +3669,7 @@ export class TourmetryPanel extends LitElement {
         "GET",
         `tourmetry/vehicles/${encodeURIComponent(
           vehicleId,
-        )}/journeys?limit=${JOURNEY_PAGE_SIZE}&offset=${offset}`,
+        )}/journeys?${this._journeyQuery(JOURNEY_PAGE_SIZE, offset)}`,
       )) as JourneysResponse;
       if (
         requestId !== this._journeysRequestId ||
@@ -5052,6 +5316,98 @@ export class TourmetryPanel extends LitElement {
     `;
   }
 
+  private _renderFilters() {
+    const copy = this.copy;
+    const unit = this._lengthUnitLabel();
+    const busy =
+      this._journeysLoading === true ||
+      this._syncRunning === true ||
+      this._journeyActionRunning === true ||
+      this._journeyMatchingRunning === true;
+    const filterError = this._filterError
+      ? copy.filterErrors[this._filterError] ?? copy.filterErrors.invalid_date_range
+      : null;
+    const handleInput = (
+      field: "_filterFrom" | "_filterTo" | "_filterMin" | "_filterMax",
+      event: Event,
+    ): void => {
+      const value = (event.target as HTMLInputElement | null)?.value ?? "";
+      this[field] = value;
+      if (this._filterError) {
+        this._filterError = undefined;
+      }
+    };
+    return html`
+      <div class="trip-filters">
+        <div class="filter-row">
+          <label class="filter-field">
+            <span>${copy.filterFrom}</span>
+            <input
+              class="filter-input"
+              type="date"
+              .value=${this._filterFrom ?? ""}
+              @input=${(event: Event) => handleInput("_filterFrom", event)}
+            />
+          </label>
+          <label class="filter-field">
+            <span>${copy.filterTo}</span>
+            <input
+              class="filter-input"
+              type="date"
+              .value=${this._filterTo ?? ""}
+              @input=${(event: Event) => handleInput("_filterTo", event)}
+            />
+          </label>
+          <label class="filter-field">
+            <span>${copy.filterLengthFrom(unit)}</span>
+            <input
+              class="filter-input filter-input-number"
+              type="number"
+              min="0"
+              step="0.1"
+              inputmode="decimal"
+              .value=${this._filterMin ?? ""}
+              @input=${(event: Event) => handleInput("_filterMin", event)}
+            />
+          </label>
+          <label class="filter-field">
+            <span>${copy.filterLengthTo(unit)}</span>
+            <input
+              class="filter-input filter-input-number"
+              type="number"
+              min="0"
+              step="0.1"
+              inputmode="decimal"
+              .value=${this._filterMax ?? ""}
+              @input=${(event: Event) => handleInput("_filterMax", event)}
+            />
+          </label>
+          <div class="filter-actions">
+            <button
+              class="ghost-button small-button"
+              type="button"
+              ?disabled=${busy}
+              @click=${() => void this._applyJourneyFilters()}
+            >
+              ${copy.filterApply}
+            </button>
+            <button
+              class="ghost-button small-button"
+              type="button"
+              ?disabled=${busy}
+              @click=${() => void this._resetJourneyFilters()}
+            >
+              ${copy.filterReset}
+            </button>
+          </div>
+        </div>
+        ${filterError
+          ? html`<p class="filter-error">${filterError}</p>`
+          : nothing}
+      </div>
+    `;
+  }
+
   private _renderJourneys() {
     const copy = this.copy;
     const vehicleId = this._selectedVehicleId;
@@ -5080,6 +5436,7 @@ export class TourmetryPanel extends LitElement {
             `
           : nothing}
       </div>
+      ${vehicleId ? this._renderFilters() : nothing}
     `;
 
     if (!vehicleId) {
@@ -5126,7 +5483,11 @@ export class TourmetryPanel extends LitElement {
         <div class="trips-panel">
           ${header}
           <div class="trips-empty">
-            <p>${copy.tripsEmpty}</p>
+            <p>
+              ${this._hasActiveJourneyFilters()
+                ? copy.tripsNoMatches
+                : copy.tripsEmpty}
+            </p>
           </div>
         </div>
       `;

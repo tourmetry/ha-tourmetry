@@ -21,7 +21,7 @@
 - Optional manual battery/tank capacities (no default capacities are assumed)
 - Automatic trip detection from tracker data with segmentation into legs at longer stops
 - Local Home Assistant cache for derived trips (30-day refresh window, no writes to InfluxDB)
-- Trip list grouped by day with “load more” pagination (20 trips per page) and expandable inline details (accordion) with metrics, legs, stops and data-quality notes
+- Trip list grouped by day with “load more” pagination (20 trips per page), server-side date and length filters, and expandable inline details (accordion) with metrics, legs, stops and data-quality notes
 - Stop events with dwell clustering; charging and refuelling stops are detected from battery/fuel level rises while parked and shown with duration, added energy/fuel and estimated charging power
 - Merge adjacent trips, split merged journeys into their legs again, and split an individual leg at a detected stop, any track point or interactively on the map into two independent trips
 - Interactive MapLibre map with the selected trip route, start/end and stop markers, a legend and automatic OpenFreeMap attribution; list and map side by side on desktop and map above the list on narrow screens
@@ -81,6 +81,13 @@ Manual installation: copy `custom_components/tourmetry` into your Home Assistant
 - **Merged journeys:** energy and distance are summed across the merged legs; consumption is total energy divided by total distance, never an average of averages. This also applies when some or all legs use matched distance. For PHEVs electric and fuel metrics stay separate.
 - **Merge/split:** open a trip in the panel to merge it with the chronologically previous or next trip, or split a merged journey back into its detected legs. In a leg's detail view, **Split leg** lists notable internal stops and a track point selector; choosing **Split leg here** or **Split at this point** produces two independent trips, which can be merged again if desired. **Split on map** activates an interactive crosshair mode: the selected leg is highlighted while other legs are dimmed, and clicking near the route selects the closest point on the raw track with an interpolated timestamp. A split marker and preview time appear; **Split leg here** confirms and **Cancel** or Escape leaves the map unchanged. Clicks farther than 300 m from the raw track or within 2 seconds of a leg boundary are rejected with a hint. Split points are saved as overrides and re-applied during later syncs.
 - **Pagination:** trips are loaded 20 at a time; **Load more trips** appends older trips while keeping day groups, previous/next merge relationships and detected stops between trips intact.
+
+### Trip filters
+
+- **Date filter:** **Date from** and **Date to** select local calendar days based on the journey start; both boundaries are inclusive. Internally the local day boundaries are converted to UTC timestamps and sent to the API, so time zones and daylight-saving transitions are handled by the browser. A journey crossing midnight belongs to its start date. An empty date field means no date restriction.
+- **Length filter:** **Length from** and **Length to** filter the effective total journey distance in the configured display unit (km or mi), converted to meters for the API. Merged journeys are filtered by the whole journey distance; single-leg journeys use the leg distance. Journeys without a distance are excluded while a length filter is active.
+- **Combination and pagination:** Both filters combine with AND. Filtering happens on the server before sorting and pagination, so `total`, `has_more` and **Load more trips** always reflect the filtered set. Applying filters reloads from page 1; the detail view closes if the selected journey no longer matches and the map shows the newest matching journey. Filters remain when switching vehicles and reset on page reload.
+- **API:** `GET /api/tourmetry/vehicles/{vehicle_id}/journeys` accepts optional `from` and `to` ISO-8601 UTC timestamps plus `min_distance_m` and `max_distance_m` non-negative meter values; invalid combinations return `400 invalid_filter`.
 
 ### Map and tile settings
 

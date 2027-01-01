@@ -29,6 +29,7 @@ from custom_components.tourmetry.const import (
 )
 from custom_components.tourmetry.influx import InfluxConnectionError
 from custom_components.tourmetry.manager import (
+    JourneyFilterError,
     JourneyOperationError,
     MatchingDisabledError,
     TourmetryManager,
@@ -1147,3 +1148,62 @@ def test_match_failure_exposes_safe_details_and_logs(
     assert "provider=valhalla" in messages
     assert "password" not in messages.lower()
     assert "https://" not in messages
+
+
+def test_list_journeys_filters_by_date_length_and_pagination() -> None:
+    manager, _ = _manager()
+    asyncio.run(manager.async_load())
+    asyncio.run(manager.async_sync_vehicle("vehicle-1", days=1, now=NOW))
+    all_journeys = _sorted_journeys(manager)
+    assert [journey["start"] for journey in all_journeys] == [
+        _at(5).isoformat(),
+        _at(30).isoformat(),
+        _at(55).isoformat(),
+    ]
+
+    by_date = manager.list_journeys("vehicle-1", start=_at(25), end=_at(50))
+    assert by_date["total"] == 1
+    assert by_date["journeys"][0]["start"] == _at(30).isoformat()
+
+    end_exclusive = manager.list_journeys("vehicle-1", end=_at(30))
+    assert [journey["start"] for journey in end_exclusive["journeys"]] == [
+        _at(5).isoformat()
+    ]
+
+    by_length = manager.list_journeys("vehicle-1", min_distance_m=2500)
+    assert by_length["total"] == 2
+    assert all(journey["distance_m"] >= 2500 for journey in by_length["journeys"])
+    capped = manager.list_journeys("vehicle-1", max_distance_m=2500)
+    assert [journey["distance_m"] for journey in capped["journeys"]] == [2000.0]
+
+    combined = manager.list_journeys(
+        "vehicle-1",
+        start=_at(25),
+        end=_at(65),
+        min_distance_m=2500,
+        max_distance_m=3500,
+    )
+    assert [journey["start"] for journey in combined["journeys"]] == [
+        _at(55).isoformat(),
+        _at(30).isoformat(),
+    ]
+
+    page = manager.list_journeys(
+        "vehicle-1",
+        limit=1,
+        offset=1,
+        min_distance_m=2500,
+    )
+    assert page["total"] == 2
+    assert page["has_more"] is False
+    assert page["journeys"][0]["start"] == _at(30).isoformat()
+
+    for kwargs in (
+        {"start": _at(30), "end": _at(30)},
+        {"start": _at(40), "end": _at(30)},
+        {"min_distance_m": -1},
+        {"max_distance_m": float("nan")},
+        {"min_distance_m": 5000, "max_distance_m": 1000},
+    ):
+        with pytest.raises(JourneyFilterError):
+            manager.list_journeys("vehicle-1", **kwargs)

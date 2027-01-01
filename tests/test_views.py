@@ -314,8 +314,23 @@ class FakeManager:
         *,
         limit: int = 20,
         offset: int = 0,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        min_distance_m: float | None = None,
+        max_distance_m: float | None = None,
     ) -> Any:
-        self.calls.append(("list", vehicle_id, limit, offset))
+        self.calls.append(
+            (
+                "list",
+                vehicle_id,
+                limit,
+                offset,
+                start,
+                end,
+                min_distance_m,
+                max_distance_m,
+            )
+        )
         if self.error:
             raise self.error
         return self.journeys_result
@@ -408,7 +423,7 @@ def test_journeys_view_returns_journeys_and_vehicle_info() -> None:
         "name": "ZIG-LO 10 E",
         "vehicle_type": "ev",
     }
-    assert manager.calls == [("list", "vehicle-1", 20, 0)]
+    assert manager.calls == [("list", "vehicle-1", 20, 0, None, None, None, None)]
 
     paged = asyncio.run(
         view.get(  # type: ignore[arg-type]
@@ -417,7 +432,48 @@ def test_journeys_view_returns_journeys_and_vehicle_info() -> None:
         )
     )
     assert paged["journeys"] == [{"id": "journey-1"}]
-    assert manager.calls[-1] == ("list", "vehicle-1", 5, 10)
+    assert manager.calls[-1] == ("list", "vehicle-1", 5, 10, None, None, None, None)
+
+    filtered = asyncio.run(
+        view.get(
+            FakeRequest(
+                hass,
+                query={
+                    "from": "2026-12-01T00:00:00Z",
+                    "to": "2026-12-05T00:00:00Z",
+                    "min_distance_m": "1000",
+                    "max_distance_m": "50000",
+                },
+            ),
+            "vehicle-1",
+        )
+    )
+    assert filtered["journeys"] == [{"id": "journey-1"}]
+    assert manager.calls[-1] == (
+        "list",
+        "vehicle-1",
+        20,
+        0,
+        datetime(2026, 12, 1, tzinfo=UTC),
+        datetime(2026, 12, 5, tzinfo=UTC),
+        1000.0,
+        50000.0,
+    )
+
+    for query in (
+        {"from": "not-a-date"},
+        {"to": "2026-12-05T00:00:00Z", "from": "2026-12-01T00:00:00Z"},
+        {"min_distance_m": "-1"},
+        {"max_distance_m": "nan"},
+        {"min_distance_m": "abc"},
+    ):
+        if "from" in query and "to" in query:
+            query = {"from": query["to"], "to": query["from"]}
+        manager.error = None
+        invalid_filter = asyncio.run(
+            view.get(FakeRequest(hass, query=query), "vehicle-1")
+        )
+        assert invalid_filter == {"error": "invalid_filter"}
 
     for query in (
         {"limit": "0"},
