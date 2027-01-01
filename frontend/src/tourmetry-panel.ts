@@ -105,6 +105,7 @@ interface JourneyStop {
 interface LegMatching {
   status?: string;
   provider?: string;
+  source?: string;
   matched_at?: string | null;
   distance_m?: number | null;
   used_for_distance?: boolean;
@@ -372,7 +373,7 @@ interface Copy {
 }
 
 const REPOSITORY_URL = "https://github.com/tourmetry/ha-tourmetry";
-const DEFAULT_VERSION = "0.5.4";
+const DEFAULT_VERSION = "0.5.5";
 const JOURNEY_PAGE_SIZE = 20;
 const JOURNEY_MAX_PAGE_SIZE = 200;
 const STOP_NOTABLE_MIN_DURATION_S = 240;

@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.5.5] - 2027-01-01
+
+### Fixed
+
+- Routing fallback waypoints now carry the direction of travel from the raw track: Valhalla locations use `heading`/`heading_tolerance` and intermediate locations use `type: through` to prevent U-turns; OSRM requests use `bearings`, avoiding wrong-carriageway snapping and exit/rejoin/backtrack loops on motorways
+- Shared chunk-boundary waypoints keep the same globally computed heading, so adjacent routing chunks snap to the same road
+- Fragmented `trace_route` results with discontinuities are no longer accepted as finished routes; TourMetry falls back to the continuous routing API instead of drawing straight off-road connectors between fragments
+- Matching cache now records the successful source (`trace_route` or `route_fallback`) and matching algorithm version was bumped to invalidate older cached routes
+
+### Added
+
+- Tests for Valhalla headings and `through` waypoints, OSRM bearings, discontinuous trace fallback and route source metadata
+
 ## [0.5.4] - 2027-01-01
 
 ### Fixed

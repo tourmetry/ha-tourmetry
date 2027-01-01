@@ -30,6 +30,7 @@ from custom_components.tourmetry.map_matching import (
     _haversine_m,
     _path_distance_m,
     _validate_match_result,
+    bearing_degrees,
     build_matching_chunks,
     build_waypoint_chunks,
     decode_polyline,
@@ -497,11 +498,9 @@ def test_valhalla_combines_discontinuity_paths_from_alternates() -> None:
             }
         ],
     }
-    session = FakeSession(body=payload)
-    matcher = MapMatcher(_valhalla_config(), session)
-    raw = [(50.0, 9.0), (50.01, 9.0), (50.04, 9.0), (50.05, 9.0)]
+    matcher = MapMatcher(_valhalla_config(), FakeSession(body=payload))
 
-    result = asyncio.run(matcher.async_match(raw))
+    result = matcher._parse_valhalla(payload)  # noqa: SLF001
 
     assert result.provider == "valhalla"
     assert result.path_count == 2
@@ -592,6 +591,7 @@ def test_valhalla_long_track_is_split_into_requests_and_combined() -> None:
     assert sent_shapes[0][-1] == sent_shapes[1][0]
     assert sent_shapes[0][0] == {"lat": raw[0][0], "lon": raw[0][1]}
     assert sent_shapes[1][-1] == {"lat": raw[-1][0], "lon": raw[-1][1]}
+    assert result.source == "trace_route"
     assert result.path_count == 2
     assert result.distance_m == pytest.approx(_path_distance_m(raw), rel=0.01)
     assert result.path_distance_m == pytest.approx(_path_distance_m(raw), rel=0.01)
@@ -719,6 +719,7 @@ def test_route_fallback_uses_waypoint_chunks_for_sparse_valhalla_track() -> None
     assert len(waypoint_chunks) == 3
     assert all(2 <= len(chunk) <= 20 for chunk in waypoint_chunks)
     assert waypoint_chunks[0][-1] == waypoint_chunks[1][0]
+    assert all(waypoint.heading == 0 for chunk in waypoint_chunks for waypoint in chunk)
 
     session = ValhallaFallbackSession()
     matcher = MapMatcher(_valhalla_config(), session)
@@ -735,7 +736,16 @@ def test_route_fallback_uses_waypoint_chunks_for_sparse_valhalla_track() -> None
         route_calls[0]["json"]["locations"][-1]
         == route_calls[1]["json"]["locations"][0]
     )
+    first_locations = route_calls[0]["json"]["locations"]
+    assert first_locations[0]["type"] == "break"
+    assert first_locations[-1]["type"] == "break"
+    assert all(location["type"] == "through" for location in first_locations[1:-1])
+    assert all(
+        location["heading"] == 0 and location["heading_tolerance"] == 90
+        for location in first_locations
+    )
     assert result.provider == "valhalla"
+    assert result.source == "route_fallback"
     assert result.path_count == 3
     assert result.distance_m == pytest.approx(_path_distance_m(raw), rel=0.01)
     assert result.geometry[0] == pytest.approx(raw[0], abs=1e-5)
@@ -750,6 +760,7 @@ def test_route_fallback_is_not_used_for_auth_errors() -> None:
         asyncio.run(matcher.async_match(RAW_POINTS))
 
     assert err.value.code == "auth_failed"
+    assert err.value.details["source"] == "trace_route"
     assert len(session.calls) == 1
     assert session.calls[0]["url"].endswith("/trace_route")
 
@@ -769,8 +780,96 @@ def test_route_fallback_for_osrm_uses_route_endpoint_and_combines_chunks() -> No
     assert all(
         len(call["url"].rsplit("/", 1)[-1].split(";")) <= 20 for call in route_calls
     )
+    for call in route_calls:
+        coordinates = call["url"].rsplit("/", 1)[-1].split(";")
+        bearings = call["params"]["bearings"].split(";")
+        assert len(bearings) == len(coordinates)
+        assert all(bearing == "0,90" for bearing in bearings)
     assert result.provider == "osrm"
+    assert result.source == "route_fallback"
     assert result.path_count == 3
     assert result.distance_m == pytest.approx(_path_distance_m(raw), rel=0.05)
     assert result.geometry[0] == pytest.approx(raw[0], abs=1e-5)
     assert result.geometry[-1] == pytest.approx(raw[-1], abs=1e-5)
+
+
+class DiscontinuousFallbackSession(ValhallaFallbackSession):
+    """Return valid-looking but discontinuous trace paths to force fallback."""
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        params: dict[str, str] | None = None,
+        json: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> FakeResponse:
+        if url.endswith("/trace_route"):
+            self.calls.append(
+                {
+                    "method": method,
+                    "url": url,
+                    "params": params,
+                    "json": json,
+                    "headers": headers,
+                }
+            )
+            first = [(50.0, 9.0), (50.01, 9.0)]
+            second = [(50.04, 9.0), (50.05, 9.0)]
+            body = {
+                "trip": {
+                    "legs": [
+                        {
+                            "shape": _encode_polyline(first),
+                            "summary": {"length": 1.112},
+                        }
+                    ]
+                },
+                "alternates": [
+                    {
+                        "trip": {
+                            "legs": [
+                                {
+                                    "shape": _encode_polyline(second),
+                                    "summary": {"length": 1.112},
+                                }
+                            ]
+                        }
+                    }
+                ],
+            }
+            return FakeResponse(200, body)
+        return super().request(
+            method,
+            url,
+            params=params,
+            json=json,
+            headers=headers,
+        )
+
+
+def test_fragmented_trace_route_result_forces_routing_fallback() -> None:
+    raw = [(50.0, 9.0), (50.01, 9.0), (50.04, 9.0), (50.05, 9.0)]
+    session = DiscontinuousFallbackSession()
+    matcher = MapMatcher(_valhalla_config(), session)
+
+    result = asyncio.run(matcher.async_match(raw))
+
+    assert len(session.calls) == 2
+    assert session.calls[0]["url"].endswith("/trace_route")
+    assert session.calls[1]["url"].endswith("/route")
+    assert len(session.calls[1]["json"]["locations"]) == 4
+    assert result.source == "route_fallback"
+    assert result.path_count == 1
+    assert result.distance_m == pytest.approx(_path_distance_m(raw), rel=0.01)
+    assert result.geometry[0] == pytest.approx(raw[0], abs=1e-5)
+    assert result.geometry[-1] == pytest.approx(raw[-1], abs=1e-5)
+
+
+def test_bearing_degrees_cardinal_directions() -> None:
+    origin = (50.0, 9.0)
+    assert bearing_degrees(origin, (50.01, 9.0)) == 0
+    assert bearing_degrees(origin, (50.0, 9.01)) == 90
+    assert bearing_degrees(origin, (49.99, 9.0)) == 180
+    assert bearing_degrees(origin, (50.0, 8.99)) == 270

@@ -459,6 +459,7 @@ class TourmetryManager:
             matching_info: dict[str, Any] = {
                 "status": "matched",
                 "provider": valid_match.get("provider") or config.provider,
+                "source": valid_match.get("source") or "trace_route",
                 "matched_at": valid_match.get("matched_at"),
                 "distance_m": valid_match.get("distance_m"),
                 "used_for_distance": used_for_distance,
@@ -625,6 +626,7 @@ class TourmetryManager:
                         )
                     updates[leg_id] = {
                         "provider": config.provider,
+                        "source": match.source,
                         "config_signature": signature,
                         "track_fingerprint": item["fingerprint"],
                         "matched_at": datetime.now(UTC).isoformat(),

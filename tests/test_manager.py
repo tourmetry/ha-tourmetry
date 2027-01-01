@@ -725,11 +725,16 @@ class FakeMatcher:
         return _match_result(2500.0)
 
 
-def _match_result(distance_m: float, provider: str = "valhalla") -> MatchResult:
+def _match_result(
+    distance_m: float,
+    provider: str = "valhalla",
+    source: str = "trace_route",
+) -> MatchResult:
     return MatchResult(
         geometry=((50.0, 9.0), (50.01, 9.0), (50.02, 9.0)),
         distance_m=distance_m,
         provider=provider,
+        source=source,
     )
 
 
@@ -769,6 +774,7 @@ def test_match_keeps_odometer_authoritative_and_caches_per_leg() -> None:
     assert leg["distance_source"] == "odometer"
     assert leg["electric_consumption_kwh_100km"] == 180.0
     assert leg["matching"]["status"] == "matched"
+    assert leg["matching"]["source"] == "trace_route"
     assert leg["matching"]["used_for_distance"] is False
     assert len(leg["matching"]["geometry"]) == 3
     assert len(leg["track"]) == 3
@@ -796,7 +802,7 @@ def test_match_without_odometer_recalculates_distance_and_consumption() -> None:
         [FakeSubentry(with_odometer=False)],
         options=MATCHING_OPTIONS,
     )
-    matcher = FakeMatcher([_match_result(2500.0)])
+    matcher = FakeMatcher([_match_result(2500.0, source="route_fallback")])
     manager, _ = _manager(
         hass=hass,
         matcher_factory=lambda config: matcher,
@@ -823,6 +829,7 @@ def test_match_without_odometer_recalculates_distance_and_consumption() -> None:
     assert leg["distance_source"] == "matched"
     assert leg["electric_consumption_kwh_100km"] == 144.0
     assert "gps_distance_fallback" not in leg["quality"]
+    assert leg["matching"]["source"] == "route_fallback"
     assert leg["matching"]["used_for_distance"] is True
     assert len(leg["track"]) == 3
 
