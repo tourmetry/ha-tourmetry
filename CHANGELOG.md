@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.5.4] - 2027-01-01
+
+### Fixed
+
+- When Valhalla or OSRM map matching still returns only incomplete fragmented routes for sparse GPS tracks, TourMetry now falls back to the provider's routing API (`/route`) using the real raw GPS points as waypoints in overlapping chunks
+- Routing fallback runs only after an implausible matching result or provider no-match error, never after authentication, connection, timeout or rate-limit errors; the same plausibility checks apply
+- Failure diagnostics now identify `source=trace_route` or `source=route_fallback` (plus `fallback_from` when both stages fail)
+- Matching algorithm version bumped so older incomplete cached matches are invalidated automatically
+
+### Added
+
+- Tests for Valhalla and OSRM routing fallback, waypoint chunking, authentication without fallback and chunk combination
+
 ## [0.5.3] - 2027-01-01
 
 ### Fixed

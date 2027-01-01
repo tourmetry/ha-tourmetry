@@ -31,6 +31,7 @@ from custom_components.tourmetry.map_matching import (
     _path_distance_m,
     _validate_match_result,
     build_matching_chunks,
+    build_waypoint_chunks,
     decode_polyline,
     densify_points,
     downsample_points,
@@ -594,5 +595,182 @@ def test_valhalla_long_track_is_split_into_requests_and_combined() -> None:
     assert result.path_count == 2
     assert result.distance_m == pytest.approx(_path_distance_m(raw), rel=0.01)
     assert result.path_distance_m == pytest.approx(_path_distance_m(raw), rel=0.01)
+    assert result.geometry[0] == pytest.approx(raw[0], abs=1e-5)
+    assert result.geometry[-1] == pytest.approx(raw[-1], abs=1e-5)
+
+
+class ValhallaFallbackSession:
+    """Return a tiny trace fragment, but full routes for /route fallback."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        params: dict[str, str] | None = None,
+        json: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> FakeResponse:
+        self.calls.append(
+            {
+                "method": method,
+                "url": url,
+                "params": params,
+                "json": json,
+                "headers": headers,
+            }
+        )
+        if url.endswith("/trace_route"):
+            body = {
+                "trip": {
+                    "legs": [
+                        {
+                            "shape": _encode_polyline([(50.0, 9.0), (50.002, 9.0)]),
+                            "summary": {"length": 0.22},
+                        }
+                    ]
+                }
+            }
+            return FakeResponse(200, body)
+        if url.endswith("/route"):
+            points = [
+                (item["lat"], item["lon"]) for item in (json or {}).get("locations", [])
+            ]
+            length_km = _path_distance_m(points) / 1000.0
+            body = {
+                "trip": {
+                    "legs": [
+                        {
+                            "shape": _encode_polyline(points),
+                            "summary": {"length": length_km},
+                        }
+                    ]
+                }
+            }
+            return FakeResponse(200, body)
+        return FakeResponse(404, {})
+
+
+class OsrmFallbackSession:
+    """Return a tiny /match fragment, but full routes for /route fallback."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        params: dict[str, str] | None = None,
+        json: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> FakeResponse:
+        self.calls.append(
+            {
+                "method": method,
+                "url": url,
+                "params": params,
+                "json": json,
+                "headers": headers,
+            }
+        )
+        if "/match/v1/driving/" in url:
+            body = {
+                "code": "Ok",
+                "matchings": [
+                    {
+                        "distance": 200.0,
+                        "geometry": {
+                            "type": "LineString",
+                            "coordinates": [[9.0, 50.0], [9.002, 50.0]],
+                        },
+                    }
+                ],
+            }
+            return FakeResponse(200, body)
+        if "/route/v1/driving/" in url:
+            coordinate_text = url.rsplit("/", 1)[-1]
+            pairs = [item.split(",") for item in coordinate_text.split(";")]
+            coordinates = [[float(lon), float(lat)] for lon, lat in pairs]
+            points = [(latitude, longitude) for longitude, latitude in coordinates]
+            body = {
+                "code": "Ok",
+                "routes": [
+                    {
+                        "distance": _path_distance_m(points),
+                        "geometry": {
+                            "type": "LineString",
+                            "coordinates": coordinates,
+                        },
+                    }
+                ],
+            }
+            return FakeResponse(200, body)
+        return FakeResponse(404, {})
+
+
+def test_route_fallback_uses_waypoint_chunks_for_sparse_valhalla_track() -> None:
+    raw = [(50.0 + index * 0.004, 9.0) for index in range(41)]
+    waypoint_chunks = build_waypoint_chunks(raw)
+    assert len(waypoint_chunks) == 3
+    assert all(2 <= len(chunk) <= 20 for chunk in waypoint_chunks)
+    assert waypoint_chunks[0][-1] == waypoint_chunks[1][0]
+
+    session = ValhallaFallbackSession()
+    matcher = MapMatcher(_valhalla_config(), session)
+
+    result = asyncio.run(matcher.async_match(raw))
+
+    calls = session.calls
+    assert len(calls) == 4
+    assert calls[0]["url"].endswith("/trace_route")
+    route_calls = calls[1:]
+    assert all(call["url"].endswith("/route") for call in route_calls)
+    assert all(2 <= len(call["json"]["locations"]) <= 20 for call in route_calls)
+    assert (
+        route_calls[0]["json"]["locations"][-1]
+        == route_calls[1]["json"]["locations"][0]
+    )
+    assert result.provider == "valhalla"
+    assert result.path_count == 3
+    assert result.distance_m == pytest.approx(_path_distance_m(raw), rel=0.01)
+    assert result.geometry[0] == pytest.approx(raw[0], abs=1e-5)
+    assert result.geometry[-1] == pytest.approx(raw[-1], abs=1e-5)
+
+
+def test_route_fallback_is_not_used_for_auth_errors() -> None:
+    session = FakeSession(status=401, body={})
+    matcher = MapMatcher(_valhalla_config(), session)
+
+    with pytest.raises(MapMatchingError) as err:
+        asyncio.run(matcher.async_match(RAW_POINTS))
+
+    assert err.value.code == "auth_failed"
+    assert len(session.calls) == 1
+    assert session.calls[0]["url"].endswith("/trace_route")
+
+
+def test_route_fallback_for_osrm_uses_route_endpoint_and_combines_chunks() -> None:
+    raw = [(50.0 + index * 0.004, 9.0) for index in range(41)]
+    session = OsrmFallbackSession()
+    matcher = MapMatcher(_osrm_config(), session)
+
+    result = asyncio.run(matcher.async_match(raw))
+
+    calls = session.calls
+    assert len(calls) == 4
+    assert "/match/v1/driving/" in calls[0]["url"]
+    route_calls = calls[1:]
+    assert all("/route/v1/driving/" in call["url"] for call in route_calls)
+    assert all(
+        len(call["url"].rsplit("/", 1)[-1].split(";")) <= 20 for call in route_calls
+    )
+    assert result.provider == "osrm"
+    assert result.path_count == 3
+    assert result.distance_m == pytest.approx(_path_distance_m(raw), rel=0.05)
     assert result.geometry[0] == pytest.approx(raw[0], abs=1e-5)
     assert result.geometry[-1] == pytest.approx(raw[-1], abs=1e-5)
