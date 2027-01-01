@@ -27,6 +27,7 @@ from custom_components.tourmetry.map_matching import (
     MapMatchingError,
     MatchingConfig,
     MatchResult,
+    _path_distance_m,
     _validate_match_result,
     decode_polyline,
     downsample_points,
@@ -465,3 +466,46 @@ def test_implausible_details_name_distance_mismatches() -> None:
     assert raw_error.value.details["check"] == "raw_distance_mismatch"
     assert raw_error.value.details["matched_distance_m"] == 5000.0
     assert raw_error.value.details["raw_distance_m"] < 1200.0
+
+
+def test_valhalla_combines_discontinuity_paths_from_alternates() -> None:
+    first_path = [(50.0, 9.0), (50.005, 9.0), (50.01, 9.0)]
+    second_path = [(50.04, 9.0), (50.045, 9.0), (50.05, 9.0)]
+    payload = {
+        "trip": {
+            "legs": [
+                {
+                    "shape": _encode_polyline(first_path),
+                    "summary": {"length": 1.112},
+                }
+            ]
+        },
+        "alternates": [
+            {
+                "trip": {
+                    "legs": [
+                        {
+                            "shape": _encode_polyline(second_path),
+                            "summary": {"length": 1.112},
+                        }
+                    ]
+                }
+            }
+        ],
+    }
+    session = FakeSession(body=payload)
+    matcher = MapMatcher(_valhalla_config(), session)
+    raw = [(50.0, 9.0), (50.01, 9.0), (50.04, 9.0), (50.05, 9.0)]
+
+    result = asyncio.run(matcher.async_match(raw))
+
+    assert result.provider == "valhalla"
+    assert result.path_count == 2
+    assert result.distance_m == pytest.approx(2224.0, abs=5.0)
+    assert result.path_distance_m == pytest.approx(2224.0, abs=5.0)
+    assert result.geometry[0] == pytest.approx((50.0, 9.0), abs=1e-6)
+    assert result.geometry[-1] == pytest.approx((50.05, 9.0), abs=1e-6)
+    assert len(result.geometry) >= 4
+    # The straight gap between both paths must not count as matched geometry.
+    full_geometry_distance = _path_distance_m(result.geometry)
+    assert full_geometry_distance > result.distance_m * 2

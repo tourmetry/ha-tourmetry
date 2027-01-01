@@ -372,7 +372,7 @@ interface Copy {
 }
 
 const REPOSITORY_URL = "https://github.com/tourmetry/ha-tourmetry";
-const DEFAULT_VERSION = "0.5.1";
+const DEFAULT_VERSION = "0.5.2";
 const JOURNEY_PAGE_SIZE = 20;
 const JOURNEY_MAX_PAGE_SIZE = 200;
 const STOP_NOTABLE_MIN_DURATION_S = 240;

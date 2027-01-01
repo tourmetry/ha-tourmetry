@@ -177,6 +177,8 @@ class MatchResult:
     geometry: tuple[tuple[float, float], ...]
     distance_m: float
     provider: str
+    path_distance_m: float | None = None
+    path_count: int = 1
 
 
 def _valid_coordinate(latitude: float, longitude: float) -> bool:
@@ -383,6 +385,7 @@ def _validate_match_result(
     base_details: dict[str, Any] = {
         "geometry_points": geometry_points,
         "raw_points": raw_point_count,
+        "paths": result.path_count,
     }
     if geometry_points < 2:
         raise MapMatchingError(
@@ -400,7 +403,11 @@ def _validate_match_result(
 
     distance_m = result.distance_m
     raw_distance = _path_distance_m(raw_points) if raw_point_count >= 2 else 0.0
-    geometry_distance = _path_distance_m(result.geometry)
+    geometry_distance = (
+        result.path_distance_m
+        if result.path_distance_m is not None
+        else _path_distance_m(result.geometry)
+    )
     base_details.update(
         {
             "raw_distance_m": round(raw_distance, 1),
@@ -621,14 +628,10 @@ class MapMatcher:
         )
         return self._parse_valhalla(payload)
 
-    def _parse_valhalla(self, payload: dict[str, Any]) -> MatchResult:
-        trip = payload.get("trip")
-        if not isinstance(trip, dict):
-            raise MapMatchingError(
-                "invalid_response",
-                "Valhalla response contains no trip",
-                fatal=True,
-            )
+    @staticmethod
+    def _parse_valhalla_trip(
+        trip: dict[str, Any],
+    ) -> tuple[list[tuple[float, float]], float]:
         legs = trip.get("legs")
         if not isinstance(legs, list) or not legs:
             raise MapMatchingError(
@@ -673,10 +676,51 @@ class MapMatcher:
                 "Valhalla response contains no usable route",
                 fatal=True,
             )
+        return geometry, distance_km
+
+    def _parse_valhalla(self, payload: dict[str, Any]) -> MatchResult:
+        main_trip = payload.get("trip")
+        if not isinstance(main_trip, dict):
+            raise MapMatchingError(
+                "invalid_response",
+                "Valhalla response contains no trip",
+                fatal=True,
+            )
+
+        trips: list[dict[str, Any]] = [main_trip]
+        alternates = payload.get("alternates")
+        if isinstance(alternates, list):
+            for alternate in alternates:
+                if not isinstance(alternate, dict):
+                    continue
+                alternate_trip = alternate.get("trip")
+                if isinstance(alternate_trip, dict):
+                    trips.append(alternate_trip)
+
+        geometry: list[tuple[float, float]] = []
+        distance_km = 0.0
+        path_distance_m = 0.0
+        for trip in trips:
+            trip_geometry, trip_distance_km = self._parse_valhalla_trip(trip)
+            path_distance_m += _path_distance_m(trip_geometry)
+            distance_km += trip_distance_km
+            if geometry and geometry[-1] == trip_geometry[0]:
+                geometry.extend(trip_geometry[1:])
+            else:
+                geometry.extend(trip_geometry)
+
+        if not geometry or not math.isfinite(distance_km) or distance_km <= 0:
+            raise MapMatchingError(
+                "invalid_response",
+                "Valhalla response contains no usable route",
+                fatal=True,
+            )
         return MatchResult(
             geometry=tuple(geometry),
             distance_m=distance_km * 1000.0,
             provider=MATCHING_PROVIDER_VALHALLA,
+            path_distance_m=path_distance_m,
+            path_count=len(trips),
         )
 
     async def _async_osrm(

@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.5.2] - 2027-01-01
+
+### Fixed
+
+- Valhalla map matching now reads all discontinuity paths returned in `alternates[*].trip` in addition to the first path in `trip`, so long or sparse GPS traces no longer fail with only a tiny first fragment matched
+- Geometry plausibility checks use the summed length of the matched path fragments and exclude straight gaps between discontinuities; merged journey distances and map geometry include all recovered paths
+
+### Added
+
+- Diagnostic details include the number of Valhalla path fragments
+- Unit test covering Valhalla responses with a main path and alternate discontinuity paths
+
 ## [0.5.1] - 2026-12-31
 
 ### Fixed

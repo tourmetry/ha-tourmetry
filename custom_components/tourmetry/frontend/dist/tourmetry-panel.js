@@ -34203,7 +34203,7 @@ var wY = "tourmetry-route", TY = "tourmetry-route-casing", EY = "tourmetry-route
 	}
 }, 
 // src/tourmetry-panel.ts
-aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.5.1", sX = 20, cX = 200, lX = 240, uX = {
+aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.5.2", sX = 20, cX = 200, lX = 240, uX = {
 	style: "openfreemap_liberty",
 	style_url: "https://tiles.openfreemap.org/styles/liberty",
 	attribution: "OpenFreeMap · © OpenMapTiles · Data from OpenStreetMap",
