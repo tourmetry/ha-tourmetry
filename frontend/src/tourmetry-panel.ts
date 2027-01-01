@@ -323,6 +323,8 @@ interface Copy {
   matchingStatusRunning: string;
   matchingButton: string;
   matchingRematchButton: string;
+  rawTrackShow: string;
+  rawTrackHide: string;
   matchingErrors: Record<string, string>;
   matchingErrorGeneric: string;
   matchingLegErrorPrefix: (index: number) => string;
@@ -335,6 +337,7 @@ interface Copy {
   ) => string;
   matchingImplausibleRawMismatch: (matched: string, raw: string) => string;
   matchingImplausibleDiscontinuousPaths: (gap: string) => string;
+  matchingImplausibleChunkSeam: (gap: string) => string;
   matchingImplausibleEndpointStart: (drift: string, tolerance: string) => string;
   matchingImplausibleEndpointEnd: (drift: string, tolerance: string) => string;
   matchingImplausibleEndpointBoth: (
@@ -374,7 +377,7 @@ interface Copy {
 }
 
 const REPOSITORY_URL = "https://github.com/tourmetry/ha-tourmetry";
-const DEFAULT_VERSION = "0.5.6";
+const DEFAULT_VERSION = "0.5.7";
 const JOURNEY_PAGE_SIZE = 20;
 const JOURNEY_MAX_PAGE_SIZE = 200;
 const STOP_NOTABLE_MIN_DURATION_S = 240;
@@ -505,6 +508,8 @@ const COPY: Record<Language, Copy> = {
     matchingStatusRunning: "Route wird gematcht …",
     matchingButton: "Route matchen",
     matchingRematchButton: "Route neu matchen",
+    rawTrackShow: "Rohdaten anzeigen",
+    rawTrackHide: "Rohdaten ausblenden",
     matchingErrors: {
       auth_failed:
         "Authentifizierung am Matching-Dienst fehlgeschlagen. Prüfe Benutzername und Passwort.",
@@ -545,6 +550,8 @@ const COPY: Record<Language, Copy> = {
       `Gematchte Distanz (${matched}) passt nicht zur Rohdistanz (${raw}).`,
     matchingImplausibleDiscontinuousPaths: (gap) =>
       `Die GPS-Punkte liegen teilweise zu weit auseinander (größte Lücke ${gap}). Erhöhe bei Valhalla meili.default.breakage_distance (z. B. auf 20000) oder verwende eine höhere Punktdichte.`,
+    matchingImplausibleChunkSeam: (gap) =>
+      `An der Übergangsstelle zwischen zwei Abschnitten weicht die gematchte Route um ${gap} ab und wurde verworfen.`,
     matchingImplausibleEndpointStart: (drift, tolerance) =>
       `Startpunkt weicht ${drift} vom Roh-Track ab (erlaubt ${tolerance}).`,
     matchingImplausibleEndpointEnd: (drift, tolerance) =>
@@ -701,6 +708,8 @@ const COPY: Record<Language, Copy> = {
     matchingStatusRunning: "Matching route …",
     matchingButton: "Match route",
     matchingRematchButton: "Re-match route",
+    rawTrackShow: "Show raw data",
+    rawTrackHide: "Hide raw data",
     matchingErrors: {
       auth_failed:
         "Authentication with the matching service failed. Check username and password.",
@@ -741,6 +750,8 @@ const COPY: Record<Language, Copy> = {
       `Matched distance (${matched}) does not fit the raw distance (${raw}).`,
     matchingImplausibleDiscontinuousPaths: (gap) =>
       `Some GPS points are too far apart (largest gap ${gap}). Increase Valhalla's meili.default.breakage_distance (for example to 20000) or use a higher track point density.`,
+    matchingImplausibleChunkSeam: (gap) =>
+      `At the boundary between two track sections the matched route deviates by ${gap} and was discarded.`,
     matchingImplausibleEndpointStart: (drift, tolerance) =>
       `Start point deviates ${drift} from the raw track (allowed ${tolerance}).`,
     matchingImplausibleEndpointEnd: (drift, tolerance) =>
@@ -918,6 +929,7 @@ export class TourmetryPanel extends LitElement {
     _mapLoading: { state: true },
     _mapFallback: { state: true },
     _mapExpanded: { state: true },
+    _showRawTrack: { state: true },
   };
 
   declare hass?: TourmetryHass;
@@ -950,6 +962,7 @@ export class TourmetryPanel extends LitElement {
   declare _mapLoading?: boolean;
   declare _mapFallback?: boolean;
   declare _mapExpanded?: boolean;
+  declare _showRawTrack?: boolean;
 
   private _vehiclesRequested = false;
   private _mapSettingsRequested = false;
@@ -959,6 +972,7 @@ export class TourmetryPanel extends LitElement {
   private _tripMap?: TourmetryTripMap;
   private _tripMapContainer?: HTMLElement;
   private _appliedMapJourney?: JourneyDetailResponse;
+  private _appliedShowRawTrack?: boolean;
   private readonly _autoSyncAttempted = new Set<string>();
   private readonly _autoMatchAttempted = new Set<string>();
 
@@ -967,6 +981,10 @@ export class TourmetryPanel extends LitElement {
       this._matchingSettings?.enabled === true &&
       this._matchingSettings?.configured === true
     );
+  }
+
+  private _toggleRawTrack(): void {
+    this._showRawTrack = this._showRawTrack !== true;
   }
 
   private _providerLabel(provider?: string): string {
@@ -1025,6 +1043,12 @@ export class TourmetryPanel extends LitElement {
       const gap = this._distanceDetail(details.max_point_gap_m);
       if (gap !== null) {
         return copy.matchingImplausibleDiscontinuousPaths(gap);
+      }
+    }
+    if (check === "chunk_seam_gap") {
+      const gap = this._distanceDetail(details.seam_gap_m);
+      if (gap !== null) {
+        return copy.matchingImplausibleChunkSeam(gap);
       }
     }
     if (check === "endpoint_drift") {
@@ -1871,6 +1895,13 @@ export class TourmetryPanel extends LitElement {
       font-weight: 700;
     }
 
+    .matching-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
     .matching-errors {
       margin: 8px 0 0;
       padding: 9px 12px 9px 28px;
@@ -2403,6 +2434,13 @@ export class TourmetryPanel extends LitElement {
       background: var(--tm-teal);
     }
 
+    .map-legend-line.raw {
+      height: 0;
+      border-top: 2px dashed #64748b;
+      border-radius: 0;
+      background: transparent;
+    }
+
     .map-legend-icon {
       display: grid;
       place-items: center;
@@ -2806,8 +2844,12 @@ export class TourmetryPanel extends LitElement {
       );
       this._appliedMapJourney = undefined;
     }
-    if (this._appliedMapJourney !== this._mapJourney) {
+    if (
+      this._appliedMapJourney !== this._mapJourney ||
+      this._appliedShowRawTrack !== this._showRawTrack
+    ) {
       this._appliedMapJourney = this._mapJourney;
+      this._appliedShowRawTrack = this._showRawTrack;
       this._tripMap.setData(this._buildMapData(this._mapJourney));
     }
   }
@@ -2819,6 +2861,7 @@ export class TourmetryPanel extends LitElement {
     }
     this._tripMapContainer = undefined;
     this._appliedMapJourney = undefined;
+    this._appliedShowRawTrack = undefined;
   }
 
   private async _loadVehicles(): Promise<void> {
@@ -3926,6 +3969,9 @@ export class TourmetryPanel extends LitElement {
       ...new Set(this._journeyMatchingErrors ?? []),
     ].filter((code) => code.length > 0);
     const matchingAllMatched = journey.matching?.all_matched === true;
+    const hasMatchedLeg = legs.some(
+      (leg) => leg.matching?.status === "matched",
+    );
 
     return html`
       <div class="trip-detail">
@@ -4005,18 +4051,36 @@ export class TourmetryPanel extends LitElement {
                     >${matchingStatus.text}</span
                   >
                 </div>
-                <button
-                  class="ghost-button small-button"
-                  type="button"
-                  ?disabled=${actionBusy}
-                  @click=${() => void this._matchJourney()}
-                >
-                  ${this._journeyMatchingRunning === true
-                    ? copy.matchingStatusRunning
-                    : matchingAllMatched
-                      ? copy.matchingRematchButton
-                      : copy.matchingButton}
-                </button>
+                <div class="matching-actions">
+                  ${hasMatchedLeg
+                    ? html`
+                        <button
+                          class="ghost-button small-button"
+                          type="button"
+                          aria-pressed=${this._showRawTrack === true
+                            ? "true"
+                            : "false"}
+                          @click=${() => this._toggleRawTrack()}
+                        >
+                          ${this._showRawTrack === true
+                            ? copy.rawTrackHide
+                            : copy.rawTrackShow}
+                        </button>
+                      `
+                    : nothing}
+                  <button
+                    class="ghost-button small-button"
+                    type="button"
+                    ?disabled=${actionBusy}
+                    @click=${() => void this._matchJourney()}
+                  >
+                    ${this._journeyMatchingRunning === true
+                      ? copy.matchingStatusRunning
+                      : matchingAllMatched
+                        ? copy.matchingRematchButton
+                        : copy.matchingButton}
+                  </button>
+                </div>
               </div>
               ${matchingErrors.length > 0
                 ? html`
@@ -4339,40 +4403,50 @@ export class TourmetryPanel extends LitElement {
     );
     const lines: TripMapRouteLine[] = [];
     legs.forEach((leg, index) => {
-      let coordinates: [number, number][] = [];
-      let source: "matched" | "gps" = "gps";
+      const rawCoordinates: [number, number][] = [];
+      for (const point of leg.track ?? []) {
+        if (Array.isArray(point) && point.length >= 3) {
+          const latitude = Number(point[1]);
+          const longitude = Number(point[2]);
+          if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
+            rawCoordinates.push([longitude, latitude]);
+          }
+        }
+      }
+      const matchedCoordinates: [number, number][] = [];
       if (leg.matching?.status === "matched") {
-        const matched: [number, number][] = [];
         for (const point of leg.matching.geometry ?? []) {
           if (Array.isArray(point) && point.length >= 2) {
             const latitude = Number(point[0]);
             const longitude = Number(point[1]);
             if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
-              matched.push([longitude, latitude]);
-            }
-          }
-        }
-        if (matched.length >= 2) {
-          coordinates = matched;
-          source = "matched";
-        }
-      }
-      if (coordinates.length < 2) {
-        for (const point of leg.track ?? []) {
-          if (Array.isArray(point) && point.length >= 3) {
-            const latitude = Number(point[1]);
-            const longitude = Number(point[2]);
-            if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
-              coordinates.push([longitude, latitude]);
+              matchedCoordinates.push([longitude, latitude]);
             }
           }
         }
       }
-      if (coordinates.length >= 2) {
+      const color = ROUTE_COLORS[index % ROUTE_COLORS.length];
+      if (matchedCoordinates.length >= 2) {
         lines.push({
-          coordinates,
-          color: ROUTE_COLORS[index % ROUTE_COLORS.length],
-          source,
+          coordinates: matchedCoordinates,
+          color,
+          source: "matched",
+          kind: "route",
+        });
+        if (this._showRawTrack === true && rawCoordinates.length >= 2) {
+          lines.push({
+            coordinates: rawCoordinates,
+            color,
+            source: "gps",
+            kind: "raw",
+          });
+        }
+      } else if (rawCoordinates.length >= 2) {
+        lines.push({
+          coordinates: rawCoordinates,
+          color,
+          source: "gps",
+          kind: "route",
         });
       }
     });

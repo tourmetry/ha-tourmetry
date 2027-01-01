@@ -34008,10 +34008,10 @@ function CY(e) {
 }
 // src/trip-map.ts
 no.WORKER_URL = "/tourmetry_static/assets/maplibre-gl-worker-nLUNR9hF.js";
-var wY = "tourmetry-route", TY = "tourmetry-route-casing", EY = "tourmetry-route", eX = {
+var wY = "tourmetry-route", TY = "tourmetry-route-casing", EY = "tourmetry-route", eX = "tourmetry-raw-route", tX = "tourmetry-raw-route", nX = {
 	type: "FeatureCollection",
 	features: []
-}, tX = {
+}, rX = {
 	version: 8,
 	sources: {},
 	layers: [{
@@ -34019,14 +34019,14 @@ var wY = "tourmetry-route", TY = "tourmetry-route-casing", EY = "tourmetry-route
 		type: "background",
 		paint: { "background-color": "#e8eef1" }
 	}]
-}, nX = {
+}, iX = {
 	start: "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"7\" fill=\"currentColor\"/></svg>",
 	end: "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"6\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"3\"/></svg>",
 	charging: "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M13 2 5 14h6l-1 8 8-12h-6l1-8Z\" fill=\"currentColor\"/></svg>",
 	refueling: "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M12 2C8.5 7.5 5 11 5 15a7 7 0 0 0 14 0c0-4-3.5-7.5-7-13Z\" fill=\"currentColor\"/></svg>",
 	charging_refueling: "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M11.5 2 5 13h4.7L9 22l7-12h-4.8l.3-8Z\" fill=\"currentColor\"/></svg>",
 	stop: "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"5\" fill=\"currentColor\"/></svg>"
-}, rX = 12e3, iX = class {
+}, aX = 12e3, oX = class {
 	container;
 	settings;
 	onFallback;
@@ -34065,7 +34065,7 @@ var wY = "tourmetry-route", TY = "tourmetry-route-casing", EY = "tourmetry-route
 	_beginStyleLoad() {
 		let e = ++this.styleAttempt, t = !1, n = window.setTimeout(() => {
 			!t && e === this.styleAttempt && this._activateFallback(e);
-		}, rX), r = () => {
+		}, aX), r = () => {
 			window.clearTimeout(n), this.errorHandler &&= (this.map.off("error", this.errorHandler), void 0);
 		}, i = () => {
 			t || e !== this.styleAttempt || this.fallbackActive || (t = !0, r(), this.styleReady = !0, this.onFallback(!1), this._installLayers(), this._applyData(!0));
@@ -34080,12 +34080,15 @@ var wY = "tourmetry-route", TY = "tourmetry-route-casing", EY = "tourmetry-route
 		let t = ++this.styleAttempt, n = !1, r = () => {
 			n || t !== this.styleAttempt || (n = !0, this.styleReady = !0, this._installLayers(), this._applyData(!0));
 		};
-		this.map.once("style.load", r), this.map.once("load", r), this.map.setStyle(tX, { diff: !1 });
+		this.map.once("style.load", r), this.map.once("load", r), this.map.setStyle(rX, { diff: !1 });
 	}
 	_installLayers() {
 		this.map && !this.map.getSource(wY) && (this.map.addSource(wY, {
 			type: "geojson",
-			data: eX
+			data: nX
+		}), this.map.addSource(eX, {
+			type: "geojson",
+			data: nX
 		}), this.map.addLayer({
 			id: TY,
 			type: "line",
@@ -34115,6 +34118,20 @@ var wY = "tourmetry-route", TY = "tourmetry-route-casing", EY = "tourmetry-route
 				],
 				"line-width": 4
 			}
+		}), this.map.addLayer({
+			id: tX,
+			type: "line",
+			source: eX,
+			layout: {
+				"line-join": "round",
+				"line-cap": "round"
+			},
+			paint: {
+				"line-color": "#475569",
+				"line-width": 2,
+				"line-dasharray": [2, 2],
+				"line-opacity": .9
+			}
 		}));
 	}
 	setData(e) {
@@ -34122,18 +34139,21 @@ var wY = "tourmetry-route", TY = "tourmetry-route-casing", EY = "tourmetry-route
 	}
 	_applyData(e) {
 		if (!this.map || !this.styleReady) return;
-		let t = {
+		let t = this.data?.lines ?? [], n = (e) => ({
+			type: "Feature",
+			properties: { color: e.color },
+			geometry: {
+				type: "LineString",
+				coordinates: e.coordinates
+			}
+		}), r = {
 			type: "FeatureCollection",
-			features: (this.data?.lines ?? []).filter((e) => e.coordinates.length >= 2).map((e) => ({
-				type: "Feature",
-				properties: { color: e.color },
-				geometry: {
-					type: "LineString",
-					coordinates: e.coordinates
-				}
-			}))
+			features: t.filter((e) => e.kind !== "raw" && e.coordinates.length >= 2).map(n)
+		}, i = {
+			type: "FeatureCollection",
+			features: t.filter((e) => e.kind === "raw" && e.coordinates.length >= 2).map(n)
 		};
-		this.map.getSource(wY)?.setData(t), this._renderMarkers(this.data?.markers ?? []), e && this._fitData();
+		this.map.getSource(wY)?.setData(r), this.map.getSource(eX)?.setData(i), this._renderMarkers(this.data?.markers ?? []), e && this._fitData();
 	}
 	_clearMarkers() {
 		for (let e of this.markers) e.remove();
@@ -34151,7 +34171,7 @@ var wY = "tourmetry-route", TY = "tourmetry-route-casing", EY = "tourmetry-route
 	}
 	_createMarkerElement(e) {
 		let t = e.lines.length > 0, n = document.createElement(t ? "button" : "div");
-		return n.className = `tm-map-marker tm-map-marker--${e.icon}`, n.title = e.title, n.setAttribute("aria-label", e.title), n.innerHTML = nX[e.icon], t && (n.type = "button", n.addEventListener("click", (t) => {
+		return n.className = `tm-map-marker tm-map-marker--${e.icon}`, n.title = e.title, n.setAttribute("aria-label", e.title), n.innerHTML = iX[e.icon], t && (n.type = "button", n.addEventListener("click", (t) => {
 			t.stopPropagation(), this._openPopup(e);
 		})), n;
 	}
@@ -34203,25 +34223,25 @@ var wY = "tourmetry-route", TY = "tourmetry-route-casing", EY = "tourmetry-route
 	}
 }, 
 // src/tourmetry-panel.ts
-aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.5.6", sX = 20, cX = 200, lX = 240, uX = {
+sX = "https://github.com/tourmetry/ha-tourmetry", cX = "0.5.7", lX = 20, uX = 200, dX = 240, fX = {
 	style: "openfreemap_liberty",
 	style_url: "https://tiles.openfreemap.org/styles/liberty",
 	attribution: "OpenFreeMap · © OpenMapTiles · Data from OpenStreetMap",
 	provider: "openfreemap",
 	preset: !0
-}, dX = {
+}, pX = {
 	enabled: !1,
 	configured: !1,
 	provider: "valhalla",
 	trigger: "manual"
-}, fX = [
+}, mX = [
 	"#0f9f8f",
 	"#2f6fed",
 	"#d97706",
 	"#7c3aed",
 	"#db2777",
 	"#0891b2"
-], pX = {
+], hX = {
 	de: {
 		menuLabel: "Menü öffnen",
 		eyebrow: "Home Assistant Integration · Meilenstein 3",
@@ -34320,6 +34340,8 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.5.6", sX = 20, cX = 20
 		matchingStatusRunning: "Route wird gematcht …",
 		matchingButton: "Route matchen",
 		matchingRematchButton: "Route neu matchen",
+		rawTrackShow: "Rohdaten anzeigen",
+		rawTrackHide: "Rohdaten ausblenden",
 		matchingErrors: {
 			auth_failed: "Authentifizierung am Matching-Dienst fehlgeschlagen. Prüfe Benutzername und Passwort.",
 			connection_failed: "Matching-Dienst nicht erreichbar. Prüfe URL, Netzwerk und Reverse Proxy.",
@@ -34343,6 +34365,7 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.5.6", sX = 20, cX = 20
 		matchingImplausibleGeometryMismatch: (e, t) => `Geometrie (${e}) und gemeldete Distanz (${t}) passen nicht zusammen.`,
 		matchingImplausibleRawMismatch: (e, t) => `Gematchte Distanz (${e}) passt nicht zur Rohdistanz (${t}).`,
 		matchingImplausibleDiscontinuousPaths: (e) => `Die GPS-Punkte liegen teilweise zu weit auseinander (größte Lücke ${e}). Erhöhe bei Valhalla meili.default.breakage_distance (z. B. auf 20000) oder verwende eine höhere Punktdichte.`,
+		matchingImplausibleChunkSeam: (e) => `An der Übergangsstelle zwischen zwei Abschnitten weicht die gematchte Route um ${e} ab und wurde verworfen.`,
 		matchingImplausibleEndpointStart: (e, t) => `Startpunkt weicht ${e} vom Roh-Track ab (erlaubt ${t}).`,
 		matchingImplausibleEndpointEnd: (e, t) => `Endpunkt weicht ${e} vom Roh-Track ab (erlaubt ${t}).`,
 		matchingImplausibleEndpointBoth: (e, t, n) => `Start- und Endpunkt weichen vom Roh-Track ab (Start ${e}, Ende ${t}; erlaubt ${n}).`,
@@ -34482,6 +34505,8 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.5.6", sX = 20, cX = 20
 		matchingStatusRunning: "Matching route …",
 		matchingButton: "Match route",
 		matchingRematchButton: "Re-match route",
+		rawTrackShow: "Show raw data",
+		rawTrackHide: "Hide raw data",
 		matchingErrors: {
 			auth_failed: "Authentication with the matching service failed. Check username and password.",
 			connection_failed: "Matching service unreachable. Check URL, network and reverse proxy.",
@@ -34505,6 +34530,7 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.5.6", sX = 20, cX = 20
 		matchingImplausibleGeometryMismatch: (e, t) => `Geometry (${e}) and reported distance (${t}) do not fit together.`,
 		matchingImplausibleRawMismatch: (e, t) => `Matched distance (${e}) does not fit the raw distance (${t}).`,
 		matchingImplausibleDiscontinuousPaths: (e) => `Some GPS points are too far apart (largest gap ${e}). Increase Valhalla's meili.default.breakage_distance (for example to 20000) or use a higher track point density.`,
+		matchingImplausibleChunkSeam: (e) => `At the boundary between two track sections the matched route deviates by ${e} and was discarded.`,
 		matchingImplausibleEndpointStart: (e, t) => `Start point deviates ${e} from the raw track (allowed ${t}).`,
 		matchingImplausibleEndpointEnd: (e, t) => `End point deviates ${e} from the raw track (allowed ${t}).`,
 		matchingImplausibleEndpointBoth: (e, t, n) => `Start and end point deviate from the raw track (start ${e}, end ${t}; allowed ${n}).`,
@@ -34546,7 +34572,7 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.5.6", sX = 20, cX = 20
 		footer: "M3.2 · map, routes & matching · built with care for Home Assistant",
 		privacyNote: "No telemetry. Your location data stays in your installation."
 	}
-}, mX = he`
+}, gX = he`
   <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
     <defs>
       <linearGradient id="tm-brand-gradient" x1="0" y1="0" x2="1" y2="1">
@@ -34566,7 +34592,7 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.5.6", sX = 20, cX = 20
     <circle cx="11" cy="27.5" r="3" fill="white"></circle>
     <circle cx="29.5" cy="25.5" r="3" fill="white" fill-opacity="0.9"></circle>
   </svg>
-`, hX = he`
+`, _X = he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path>
   </svg>
@@ -34576,13 +34602,13 @@ he`
     <path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path>
   </svg>
 `;
-var gX = he`
+var vX = he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <circle cx="6" cy="18" r="2.2" fill="none" stroke="currentColor" stroke-width="2"></circle>
     <circle cx="18" cy="6" r="2.2" fill="none" stroke="currentColor" stroke-width="2"></circle>
     <path d="M8.2 18H13a3 3 0 0 0 0-6h-2a3 3 0 0 1 0-6h4.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path>
   </svg>
-`, _X = he`
+`, yX = he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M3 12h4l2.2-6 4.2 12 2.4-6H21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
   </svg>
@@ -34593,35 +34619,35 @@ he`
     <path d="M6.3 12h11.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"></path>
   </svg>
 `;
-var vX = he`
+var bX = he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
   </svg>
-`, yX = he`
+`, xX = he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"></path>
   </svg>
-`, bX = he`
+`, SX = he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <circle cx="12" cy="12" r="7" fill="currentColor"></circle>
   </svg>
-`, xX = he`
+`, CX = he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <circle cx="12" cy="12" r="6" fill="none" stroke="currentColor" stroke-width="3"></circle>
   </svg>
-`, SX = he`
+`, wX = he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M13 2 5 14h6l-1 8 8-12h-6l1-8Z" fill="currentColor"></path>
   </svg>
-`, CX = he`
+`, TX = he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M12 2C8.5 7.5 5 11 5 15a7 7 0 0 0 14 0c0-4-3.5-7.5-7-13Z" fill="currentColor"></path>
   </svg>
-`, wX = he`
+`, EX = he`
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <circle cx="12" cy="12" r="5" fill="currentColor"></circle>
   </svg>
-`, TX = class extends at {
+`, eZ = class extends at {
 	static properties = {
 		hass: { attribute: !1 },
 		narrow: { type: Boolean },
@@ -34652,7 +34678,8 @@ var vX = he`
 		_mapJourney: { state: !0 },
 		_mapLoading: { state: !0 },
 		_mapFallback: { state: !0 },
-		_mapExpanded: { state: !0 }
+		_mapExpanded: { state: !0 },
+		_showRawTrack: { state: !0 }
 	};
 	_vehiclesRequested = !1;
 	_mapSettingsRequested = !1;
@@ -34662,10 +34689,14 @@ var vX = he`
 	_tripMap;
 	_tripMapContainer;
 	_appliedMapJourney;
+	_appliedShowRawTrack;
 	_autoSyncAttempted = /* @__PURE__ */ new Set();
 	_autoMatchAttempted = /* @__PURE__ */ new Set();
 	_matchingReady() {
 		return this._matchingSettings?.enabled === !0 && this._matchingSettings?.configured === !0;
+	}
+	_toggleRawTrack() {
+		this._showRawTrack = this._showRawTrack !== !0;
 	}
 	_providerLabel(e) {
 		return e === "valhalla" ? "Valhalla" : e === "osrm" ? "OSRM" : e ?? "";
@@ -34696,6 +34727,10 @@ var vX = he`
 		if (n === "discontinuous_paths") {
 			let n = this._distanceDetail(e.max_point_gap_m);
 			if (n !== null) return t.matchingImplausibleDiscontinuousPaths(n);
+		}
+		if (n === "chunk_seam_gap") {
+			let n = this._distanceDetail(e.seam_gap_m);
+			if (n !== null) return t.matchingImplausibleChunkSeam(n);
 		}
 		if (n === "endpoint_drift") {
 			let n = this._asNumber(e.start_drift_m), r = this._asNumber(e.end_drift_m), i = this._asNumber(e.tolerance_m);
@@ -35514,6 +35549,13 @@ var vX = he`
       font-weight: 700;
     }
 
+    .matching-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
     .matching-errors {
       margin: 8px 0 0;
       padding: 9px 12px 9px 28px;
@@ -36046,6 +36088,13 @@ var vX = he`
       background: var(--tm-teal);
     }
 
+    .map-legend-line.raw {
+      height: 0;
+      border-top: 2px dashed #64748b;
+      border-radius: 0;
+      background: transparent;
+    }
+
     .map-legend-icon {
       display: grid;
       place-items: center;
@@ -36290,7 +36339,7 @@ var vX = he`
 		return (this.hass?.locale?.language ?? this.hass?.language ?? "en").toLowerCase().startsWith("de") ? "de" : "en";
 	}
 	get copy() {
-		return pX[this.language];
+		return hX[this.language];
 	}
 	connectedCallback() {
 		super.connectedCallback(), window.addEventListener("keydown", this._handleKeydown), document.addEventListener("fullscreenchange", this._handleFullscreenChange), this._hasRendered && this.requestUpdate();
@@ -36320,18 +36369,18 @@ var vX = he`
 	}
 	async _loadMapSettings() {
 		let e = this.hass?.callApi;
-		if (typeof e != "function") this._mapSettings = { ...uX }, this._matchingSettings = { ...dX };
+		if (typeof e != "function") this._mapSettings = { ...fX }, this._matchingSettings = { ...pX };
 		else {
 			try {
 				let t = await e.call(this.hass, "GET", "tourmetry/settings"), n = t?.map;
-				this._mapSettings = n && typeof n.style_url == "string" && n.style_url.length > 0 ? n : { ...uX };
+				this._mapSettings = n && typeof n.style_url == "string" && n.style_url.length > 0 ? n : { ...fX };
 				let r = t?.matching;
 				this._matchingSettings = r && typeof r == "object" ? {
-					...dX,
+					...pX,
 					...r
-				} : { ...dX };
+				} : { ...pX };
 			} catch {
-				this._mapSettings = { ...uX }, this._matchingSettings = { ...dX };
+				this._mapSettings = { ...fX }, this._matchingSettings = { ...pX };
 			}
 			this._journeyDetail && this._maybeAutoMatchJourney(this._journeyDetail);
 		}
@@ -36343,15 +36392,15 @@ var vX = he`
 			return;
 		}
 		let t = this._mapSettings, n = t?.style_url;
-		t && n && (this._tripMap && this._tripMapContainer === e || (this._destroyMap(), this._tripMapContainer = e, this._tripMap = new iX(e, {
+		t && n && (this._tripMap && this._tripMapContainer === e || (this._destroyMap(), this._tripMapContainer = e, this._tripMap = new oX(e, {
 			styleUrl: n,
 			customAttribution: t.preset === !1 ? t.attribution : void 0
 		}, (e) => {
 			this._mapFallback = e;
-		}), this._appliedMapJourney = void 0), this._appliedMapJourney !== this._mapJourney && (this._appliedMapJourney = this._mapJourney, this._tripMap.setData(this._buildMapData(this._mapJourney))));
+		}), this._appliedMapJourney = void 0), this._appliedMapJourney !== this._mapJourney || this._appliedShowRawTrack !== this._showRawTrack) && (this._appliedMapJourney = this._mapJourney, this._appliedShowRawTrack = this._showRawTrack, this._tripMap.setData(this._buildMapData(this._mapJourney)));
 	}
 	_destroyMap() {
-		this._tripMap &&= (this._tripMap.destroy(), void 0), this._tripMapContainer = void 0, this._appliedMapJourney = void 0;
+		this._tripMap &&= (this._tripMap.destroy(), void 0), this._tripMapContainer = void 0, this._appliedMapJourney = void 0, this._appliedShowRawTrack = void 0;
 	}
 	async _loadVehicles() {
 		let e = this.hass?.callApi;
@@ -36371,7 +36420,7 @@ var vX = he`
 		let t = this._selectedVehicleId !== e;
 		this._selectedVehicleId = e, t && (this._selectedJourneyId = void 0, this._journeyDetail = void 0, this._journeyDetailError = !1, this._journeyActionError = !1, this._journeyMatchingErrors = [], this._journeys = void 0, this._journeysTotal = void 0, this._journeysHasMore = !1, this._journeysLoadingMore = !1, this._lastSync = void 0, this._splitPointLegId = void 0, this._splitPointValue = void 0, this._mapRequestId++, this._mapJourney = void 0, this._mapLoading = !1, this._mapFallback = !1), await this._loadJourneys(e, !0);
 	}
-	async _loadJourneys(e, t = !1, n = sX) {
+	async _loadJourneys(e, t = !1, n = lX) {
 		let r = ++this._journeysRequestId;
 		this._journeysLoading = !0, this._journeysLoadingMore = !1, this._journeysError = !1;
 		let i = this.hass?.callApi;
@@ -36421,7 +36470,7 @@ var vX = he`
 		}
 	}
 	async _refreshJourneys(e) {
-		let t = this._journeys?.length ?? 0, n = Math.min(cX, Math.max(sX, t + 2));
+		let t = this._journeys?.length ?? 0, n = Math.min(uX, Math.max(lX, t + 2));
 		await this._loadJourneys(e, !1, n);
 	}
 	async _loadMoreJourneys() {
@@ -36430,7 +36479,7 @@ var vX = he`
 		let n = this._journeysRequestId, r = this._journeys?.length ?? 0;
 		this._journeysLoadingMore = !0, this._journeysError = !1;
 		try {
-			let i = await t.call(this.hass, "GET", `tourmetry/vehicles/${encodeURIComponent(e)}/journeys?limit=${sX}&offset=${r}`);
+			let i = await t.call(this.hass, "GET", `tourmetry/vehicles/${encodeURIComponent(e)}/journeys?limit=${lX}&offset=${r}`);
 			if (n !== this._journeysRequestId || this._selectedVehicleId !== e) return;
 			if (i?.error) throw Error(i.error);
 			let a = Array.isArray(i?.journeys) ? i.journeys : [], o = this._journeys ?? [], s = new Set(o.map((e) => e.id)), c = a.filter((e) => !s.has(e.id));
@@ -36663,7 +36712,7 @@ var vX = he`
 		return e.kind === "charging" || e.kind === "refueling" || e.kind === "charging_refueling";
 	}
 	_isNotableStop(e) {
-		return e.kind !== void 0 && e.kind !== "stop" || e.duration_s >= lX;
+		return e.kind !== void 0 && e.kind !== "stop" || e.duration_s >= dX;
 	}
 	_formatStopRange(e) {
 		return this._dayKey(e.start) === this._dayKey(e.end) ? `${this._formatTime(e.start)} – ${this._formatTime(e.end)}` : `${this._formatTimestamp(e.start)} – ${this._formatTimestamp(e.end)}`;
@@ -36748,7 +36797,7 @@ var vX = he`
 		};
 	}
 	_renderJourneyDetail(e) {
-		let t = this.copy, n = e.previous_journey_id ?? this._neighborJourney(-1)?.id ?? null, r = e.next_journey_id ?? this._neighborJourney(1)?.id ?? null, i = [...e.legs ?? []].sort((e, t) => e.start.localeCompare(t.start)), a = e.stops ?? [], o = [...new Set(e.quality ?? [])].map((e) => t.tripQualityLabels[e] ?? e), s = this._journeyShowsElectric(e), c = this._journeyShowsFuel(e), l = this._journeyActionRunning === !0 || this._journeyMatchingRunning === !0 || this._syncRunning === !0, u = n !== null || r !== null, d = e.merged === !0 || i.length > 1, f = this._matchingReady(), p = this._matchingStatusText(e), m = [...new Set(this._journeyMatchingErrors ?? [])].filter((e) => e.length > 0), h = e.matching?.all_matched === !0;
+		let t = this.copy, n = e.previous_journey_id ?? this._neighborJourney(-1)?.id ?? null, r = e.next_journey_id ?? this._neighborJourney(1)?.id ?? null, i = [...e.legs ?? []].sort((e, t) => e.start.localeCompare(t.start)), a = e.stops ?? [], o = [...new Set(e.quality ?? [])].map((e) => t.tripQualityLabels[e] ?? e), s = this._journeyShowsElectric(e), c = this._journeyShowsFuel(e), l = this._journeyActionRunning === !0 || this._journeyMatchingRunning === !0 || this._syncRunning === !0, u = n !== null || r !== null, d = e.merged === !0 || i.length > 1, f = this._matchingReady(), p = this._matchingStatusText(e), m = [...new Set(this._journeyMatchingErrors ?? [])].filter((e) => e.length > 0), h = e.matching?.all_matched === !0, g = i.some((e) => e.matching?.status === "matched");
 		return A`
       <div class="trip-detail">
         ${this._journeyActionRunning === !0 ? A`<p class="trips-status">${t.tripActionRunning}</p>` : j}
@@ -36810,14 +36859,26 @@ var vX = he`
                     >${p.text}</span
                   >
                 </div>
-                <button
-                  class="ghost-button small-button"
-                  type="button"
-                  ?disabled=${l}
-                  @click=${() => void this._matchJourney()}
-                >
-                  ${this._journeyMatchingRunning === !0 ? t.matchingStatusRunning : h ? t.matchingRematchButton : t.matchingButton}
-                </button>
+                <div class="matching-actions">
+                  ${g ? A`
+                        <button
+                          class="ghost-button small-button"
+                          type="button"
+                          aria-pressed=${this._showRawTrack === !0 ? "true" : "false"}
+                          @click=${() => this._toggleRawTrack()}
+                        >
+                          ${this._showRawTrack === !0 ? t.rawTrackHide : t.rawTrackShow}
+                        </button>
+                      ` : j}
+                  <button
+                    class="ghost-button small-button"
+                    type="button"
+                    ?disabled=${l}
+                    @click=${() => void this._matchJourney()}
+                  >
+                    ${this._journeyMatchingRunning === !0 ? t.matchingStatusRunning : h ? t.matchingRematchButton : t.matchingButton}
+                  </button>
+                </div>
               </div>
               ${m.length > 0 ? A`
                     <ul class="matching-errors">
@@ -37033,25 +37094,34 @@ var vX = he`
 		if (!e) return;
 		let t = [...e.legs ?? []].sort((e, t) => e.start.localeCompare(t.start)), n = [];
 		t.forEach((e, t) => {
-			let r = [], i = "gps";
+			let r = [];
+			for (let t of e.track ?? []) if (Array.isArray(t) && t.length >= 3) {
+				let e = Number(t[1]), n = Number(t[2]);
+				Number.isFinite(e) && Number.isFinite(n) && r.push([n, e]);
+			}
+			let i = [];
 			if (e.matching?.status === "matched") {
-				let t = [];
-				for (let n of e.matching.geometry ?? []) if (Array.isArray(n) && n.length >= 2) {
-					let e = Number(n[0]), r = Number(n[1]);
-					Number.isFinite(e) && Number.isFinite(r) && t.push([r, e]);
-				}
-				t.length >= 2 && (r = t, i = "matched");
-			}
-			if (r.length < 2) {
-				for (let t of e.track ?? []) if (Array.isArray(t) && t.length >= 3) {
-					let e = Number(t[1]), n = Number(t[2]);
-					Number.isFinite(e) && Number.isFinite(n) && r.push([n, e]);
+				for (let t of e.matching.geometry ?? []) if (Array.isArray(t) && t.length >= 2) {
+					let e = Number(t[0]), n = Number(t[1]);
+					Number.isFinite(e) && Number.isFinite(n) && i.push([n, e]);
 				}
 			}
-			r.length >= 2 && n.push({
+			let a = mX[t % mX.length];
+			i.length >= 2 ? (n.push({
+				coordinates: i,
+				color: a,
+				source: "matched",
+				kind: "route"
+			}), this._showRawTrack === !0 && r.length >= 2 && n.push({
 				coordinates: r,
-				color: fX[t % fX.length],
-				source: i
+				color: a,
+				source: "gps",
+				kind: "raw"
+			})) : r.length >= 2 && n.push({
+				coordinates: r,
+				color: a,
+				source: "gps",
+				kind: "route"
 			});
 		});
 		let r = [];
@@ -37107,27 +37177,27 @@ var vX = he`
 		}), a.has("start") && o.push({
 			key: "start",
 			label: e.mapStart,
-			icon: bX
+			icon: SX
 		}), a.has("end") && o.push({
 			key: "end",
 			label: e.mapEnd,
-			icon: xX
+			icon: CX
 		}), a.has("charging") && o.push({
 			key: "charging",
 			label: e.tripStopCharging,
-			icon: SX
+			icon: wX
 		}), a.has("refueling") && o.push({
 			key: "refueling",
 			label: e.tripStopRefueling,
-			icon: CX
+			icon: TX
 		}), a.has("charging_refueling") && o.push({
 			key: "charging_refueling",
 			label: e.tripStopBoth,
-			icon: SX
+			icon: wX
 		}), a.has("stop") && o.push({
 			key: "stop",
 			label: e.tripStopLabel,
-			icon: wX
+			icon: EX
 		}), A`
       <div class="map-wrap">
         <div class="map-frame ${this._mapExpanded === !0 ? "expanded" : ""}">
@@ -37145,7 +37215,7 @@ var vX = he`
             aria-pressed=${this._mapExpanded === !0 ? "true" : "false"}
             @click=${() => void this._toggleMapFullscreen()}
           >
-            ${this._mapExpanded === !0 ? yX : vX}
+            ${this._mapExpanded === !0 ? xX : bX}
           </button>
           ${r ? A`<div class="map-chip">${e.mapLoading}</div>` : j}
           ${!n && !r ? A`
@@ -37354,7 +37424,7 @@ var vX = he`
     `;
 	}
 	render() {
-		let e = this.copy, t = this.panel?.config?.version ?? oX, n = this.panel?.config?.repository ?? aX, r = this.hass?.config?.version ?? e.notAvailable, i = this.hass?.user?.name ?? e.notAvailable, a = this._journeysError === !0 || this._syncError === !0;
+		let e = this.copy, t = this.panel?.config?.version ?? cX, n = this.panel?.config?.repository ?? sX, r = this.hass?.config?.version ?? e.notAvailable, i = this.hass?.user?.name ?? e.notAvailable, a = this._journeysError === !0 || this._syncError === !0;
 		return A`
       <div class="page">
         <header class="topbar">
@@ -37367,7 +37437,7 @@ var vX = he`
                     title=${e.menuLabel}
                     @click=${this._handleMenuClick}
                   >
-                    ${hX}
+                    ${_X}
                   </button>
                 ` : j}
             <a
@@ -37376,7 +37446,7 @@ var vX = he`
               target="_blank"
               rel="noopener noreferrer"
             >
-              ${mX}
+              ${gX}
               <span class="wordmark">Tour<strong>Metry</strong></span>
             </a>
           </div>
@@ -37403,7 +37473,7 @@ var vX = he`
               <div class="trips-card-head">
                 <div class="card-heading">
                   <span class="card-icon next-icon" aria-hidden="true">
-                    ${gX}
+                    ${vX}
                   </span>
                   <h2>${e.tripsTitle}</h2>
                 </div>
@@ -37422,7 +37492,7 @@ var vX = he`
             <article class="card wide-card">
               <div class="card-heading">
                 <span class="card-icon system-icon" aria-hidden="true">
-                  ${_X}
+                  ${yX}
                 </span>
                 <h2>${e.systemTitle}</h2>
               </div>
@@ -37465,5 +37535,5 @@ var vX = he`
     `;
 	}
 };
-customElements.get("tourmetry-panel") || customElements.define("tourmetry-panel", TX);
-export { TX as TourmetryPanel };
+customElements.get("tourmetry-panel") || customElements.define("tourmetry-panel", eZ);
+export { eZ as TourmetryPanel };

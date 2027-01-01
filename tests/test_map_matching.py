@@ -259,7 +259,12 @@ def test_valhalla_match_request_auth_and_polyline_parsing() -> None:
     assert call["url"] == "https://valhalla.example.test/trace_route"
     assert call["json"]["costing"] == "auto"
     assert call["json"]["shape_match"] == "map_snap"
-    assert call["json"]["shape"][0] == {"lat": 50.0, "lon": 9.0}
+    assert call["json"]["shape"][0] == {
+        "lat": 50.0,
+        "lon": 9.0,
+        "heading": 33,
+    }
+    assert "time" not in call["json"]["shape"][0]
     assert call["headers"]["Content-Type"] == "application/json"
     expected = base64.b64encode(b"tourmetry:secret").decode("ascii")
     assert call["headers"]["Authorization"] == f"Basic {expected}"
@@ -307,7 +312,9 @@ def test_osrm_match_request_and_geojson_parsing() -> None:
         "annotations": "false",
         "tidy": "true",
         "gaps": "ignore",
+        "bearings": "33,90;33,90;33,90",
     }
+    assert "timestamps" not in call["params"]
     assert "Authorization" not in call["headers"]
 
 
@@ -514,8 +521,9 @@ def test_valhalla_combines_discontinuity_paths_from_alternates() -> None:
 class ValhallaEchoSession:
     """Fake Valhalla session returning the exact requested shape as route."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, second_chunk_lon_offset: float = 0.0) -> None:
         self.calls: list[dict[str, Any]] = []
+        self.second_chunk_lon_offset = second_chunk_lon_offset
 
     def request(
         self,
@@ -536,6 +544,11 @@ class ValhallaEchoSession:
             }
         )
         points = [(item["lat"], item["lon"]) for item in (json or {}).get("shape", [])]
+        if self.second_chunk_lon_offset and len(self.calls) == 2:
+            points = [
+                (latitude, longitude + self.second_chunk_lon_offset)
+                for latitude, longitude in points
+            ]
         length_km = _path_distance_m(points) / 1000.0
         body = {
             "trip": {
@@ -552,18 +565,33 @@ class ValhallaEchoSession:
 
 def test_build_matching_chunks_uses_raw_points_and_overlaps() -> None:
     sparse = [(50.0, 9.0), (50.0, 9.04), (50.0, 9.08)]
-    assert build_matching_chunks(sparse) == [sparse]
+    sparse_chunks = build_matching_chunks(sparse)
+    assert len(sparse_chunks) == 1
+    assert [
+        (sample.latitude, sample.longitude) for sample in sparse_chunks[0]
+    ] == sparse
+    assert all(sample.heading == 90 for sample in sparse_chunks[0])
 
     raw = [(50.0 + index * 0.005, 9.0) for index in range(205)]
     chunks = build_matching_chunks(raw)
     assert len(chunks) == 3
     assert all(2 <= len(chunk) <= 100 for chunk in chunks)
-    assert chunks[0][-1] == chunks[1][0]
-    assert chunks[-1][-1] == raw[-1]
+    assert [len(chunk) for chunk in chunks] == [100, 100, 15]
+    assert chunks[0][-5:] == chunks[1][:5]
+    assert chunks[1][-5:] == chunks[2][:5]
+    assert chunks[-1][-1].latitude == raw[-1][0]
     raw_set = set(raw)
-    assert all(point in raw_set for chunk in chunks for point in chunk)
     assert all(
-        _haversine_m(first, second) <= 1000.0
+        (sample.latitude, sample.longitude) in raw_set
+        for chunk in chunks
+        for sample in chunk
+    )
+    assert all(
+        _haversine_m(
+            (first.latitude, first.longitude),
+            (second.latitude, second.longitude),
+        )
+        <= 1000.0
         for chunk in chunks
         for first, second in zip(chunk, chunk[1:], strict=False)
     )
@@ -572,6 +600,7 @@ def test_build_matching_chunks_uses_raw_points_and_overlaps() -> None:
     dense_chunks = build_matching_chunks(dense_raw)
     assert len(dense_chunks) == 5
     assert all(len(chunk) <= 100 for chunk in dense_chunks)
+    assert all(sample.heading == 0 for chunk in dense_chunks for sample in chunk)
 
 
 def test_valhalla_long_track_is_split_into_requests_and_combined() -> None:
@@ -583,10 +612,12 @@ def test_valhalla_long_track_is_split_into_requests_and_combined() -> None:
 
     assert len(session.calls) == 2
     sent_shapes = [call["json"]["shape"] for call in session.calls]
-    assert [len(shape) for shape in sent_shapes] == [100, 51]
-    assert sent_shapes[0][-1] == sent_shapes[1][0]
-    assert sent_shapes[0][0] == {"lat": raw[0][0], "lon": raw[0][1]}
-    assert sent_shapes[1][-1] == {"lat": raw[-1][0], "lon": raw[-1][1]}
+    assert [len(shape) for shape in sent_shapes] == [100, 55]
+    assert sent_shapes[0][-5:] == sent_shapes[1][:5]
+    assert sent_shapes[0][0]["lat"] == raw[0][0]
+    assert sent_shapes[0][0]["lon"] == raw[0][1]
+    assert sent_shapes[1][-1]["lat"] == raw[-1][0]
+    assert sent_shapes[1][-1]["lon"] == raw[-1][1]
     original_points = {(latitude, longitude) for latitude, longitude in raw}
     assert all(
         (item["lat"], item["lon"]) in original_points
@@ -657,3 +688,104 @@ def test_auth_error_is_not_retried() -> None:
     assert err.value.details["source"] == "trace_route"
     assert len(session.calls) == 1
     assert session.calls[0]["url"].endswith("/trace_route")
+
+
+def test_valhalla_request_includes_times_and_headings() -> None:
+    base = 1_700_000_000
+    raw = [(50.0 + index * 0.004, 9.0, base + index * 30) for index in range(4)]
+    session = ValhallaEchoSession()
+    matcher = MapMatcher(_valhalla_config(), session)
+
+    result = asyncio.run(matcher.async_match(raw))
+
+    shape = session.calls[0]["json"]["shape"]
+    assert [item["time"] for item in shape] == [
+        base,
+        base + 30,
+        base + 60,
+        base + 90,
+    ]
+    assert all(item["heading"] == 0 for item in shape)
+    assert result.source == "trace_route"
+    assert result.distance_m == pytest.approx(_path_distance_m(raw), rel=0.01)
+
+
+def test_osrm_request_includes_timestamps_and_bearings_for_dense_samples() -> None:
+    base = 1_700_000_000
+    raw = [(50.0 + index * 0.004, 9.0, base + index * 30) for index in range(3)]
+    distance = _path_distance_m(raw)
+    session = FakeSession(
+        body={
+            "code": "Ok",
+            "matchings": [
+                {
+                    "distance": distance,
+                    "geometry": {
+                        "type": "LineString",
+                        "coordinates": [
+                            [9.0, 50.0],
+                            [9.0, 50.004],
+                            [9.0, 50.008],
+                        ],
+                    },
+                }
+            ],
+        }
+    )
+    matcher = MapMatcher(_osrm_config(), session)
+
+    result = asyncio.run(matcher.async_match(raw))
+
+    params = session.calls[0]["params"]
+    assert params["bearings"] == "0,90;0,90;0,90"
+    assert params["timestamps"] == f"{base};{base + 30};{base + 60}"
+    assert result.source == "trace_route"
+
+
+def test_osrm_omits_timestamps_for_sparse_time_gaps() -> None:
+    base = 1_700_000_000
+    raw = [(50.0 + index * 0.004, 9.0, base + index * 120) for index in range(3)]
+    distance = _path_distance_m(raw)
+    session = FakeSession(
+        body={
+            "code": "Ok",
+            "matchings": [
+                {
+                    "distance": distance,
+                    "geometry": {
+                        "type": "LineString",
+                        "coordinates": [
+                            [9.0, 50.0],
+                            [9.0, 50.004],
+                            [9.0, 50.008],
+                        ],
+                    },
+                }
+            ],
+        }
+    )
+    matcher = MapMatcher(_osrm_config(), session)
+
+    asyncio.run(matcher.async_match(raw))
+
+    params = session.calls[0]["params"]
+    assert "timestamps" not in params
+    assert params["bearings"] == "0,90;0,90;0,90"
+
+
+def test_chunk_seam_gap_is_rejected() -> None:
+    raw = [(50.0 + index * 0.02, 9.0) for index in range(150)]
+    session = ValhallaEchoSession(second_chunk_lon_offset=0.02)
+    matcher = MapMatcher(_valhalla_config(), session)
+
+    with pytest.raises(MapMatchingError) as err:
+        asyncio.run(matcher.async_match(raw))
+
+    assert err.value.code == "implausible_result"
+    details = err.value.details
+    assert details["check"] == "chunk_seam_gap"
+    assert details["chunk_index"] == 2
+    assert details["seam_gap_m"] == pytest.approx(1400.0, abs=100.0)
+    assert details["tolerance_m"] == 150.0
+    assert details["source"] == "trace_route"
+    assert len(session.calls) == 2

@@ -790,6 +790,7 @@ def test_match_keeps_odometer_authoritative_and_caches_per_leg() -> None:
     assert cached["result"]["status"] == "unchanged"
     assert cached["result"]["legs"][0]["status"] == "cached"
     assert len(matcher.calls) == 1
+    assert matcher.calls[0][0][2] is not None
 
     forced = asyncio.run(manager.async_match_journey(journey["id"], force=True))
     assert forced["result"]["status"] == "matched"

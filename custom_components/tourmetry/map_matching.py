@@ -26,12 +26,14 @@ from .const import (
     DEFAULT_MATCHING_TRIGGER,
     DEFAULT_MATCHING_VERIFY_SSL,
     MATCHING_ALGORITHM_VERSION,
+    MATCHING_CHUNK_OVERLAP,
     MATCHING_ENDPOINT_DRIFT_RATIO,
     MATCHING_MAX_ENDPOINT_DRIFT_CAP_M,
     MATCHING_MAX_ENDPOINT_DRIFT_M,
     MATCHING_MAX_GEOMETRY_DISTANCE_RATIO,
     MATCHING_MAX_POINTS,
     MATCHING_MAX_RAW_DISTANCE_RATIO,
+    MATCHING_MAX_SEAM_GAP_M,
     MATCHING_MIN_GEOMETRY_DISTANCE_RATIO,
     MATCHING_MIN_RAW_DISTANCE_RATIO,
     MATCHING_PROVIDER_OSRM,
@@ -182,6 +184,16 @@ class MatchResult:
     source: str = "trace_route"
 
 
+@dataclass(frozen=True)
+class TrackSample:
+    """A real track point with optional timestamp and travel heading."""
+
+    latitude: float
+    longitude: float
+    timestamp: float | None = None
+    heading: int = 0
+
+
 def _valid_coordinate(latitude: float, longitude: float) -> bool:
     return (
         math.isfinite(latitude)
@@ -212,6 +224,94 @@ def _path_distance_m(points: Sequence[tuple[float, float]]) -> float:
         _haversine_m(points[index - 1], points[index])
         for index in range(1, len(points))
     )
+
+
+def bearing_degrees(
+    first: tuple[float, float],
+    second: tuple[float, float],
+) -> int:
+    """Return the clockwise bearing from first to second in whole degrees."""
+    lat1 = math.radians(first[0])
+    lat2 = math.radians(second[0])
+    delta_lon = math.radians(second[1] - first[1])
+    x = math.sin(delta_lon) * math.cos(lat2)
+    y = math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(
+        delta_lon
+    )
+    if x == 0 and y == 0:
+        return 0
+    return int(round((math.degrees(math.atan2(x, y)) + 360.0) % 360.0)) % 360
+
+
+def _headings_for_points(
+    points: Sequence[tuple[float, float]],
+) -> list[int]:
+    if len(points) < 2:
+        return [0 for _ in points]
+    headings: list[int] = []
+    for index, point in enumerate(points):
+        if index == 0:
+            headings.append(bearing_degrees(point, points[1]))
+        else:
+            headings.append(bearing_degrees(points[index - 1], point))
+    return headings
+
+
+def _normalize_samples(points: Sequence[Any]) -> list[TrackSample]:
+    samples: list[TrackSample] = []
+    for raw in points:
+        if isinstance(raw, TrackSample):
+            if _valid_coordinate(raw.latitude, raw.longitude):
+                samples.append(raw)
+            continue
+        try:
+            latitude = float(raw[0])
+            longitude = float(raw[1])
+        except (IndexError, TypeError, ValueError):
+            continue
+        if not _valid_coordinate(latitude, longitude):
+            continue
+        timestamp: float | None = None
+        if len(raw) >= 3 and raw[2] is not None:
+            try:
+                timestamp = float(raw[2])
+            except (TypeError, ValueError):
+                timestamp = None
+        samples.append(
+            TrackSample(
+                latitude=latitude,
+                longitude=longitude,
+                timestamp=timestamp,
+            )
+        )
+    return samples
+
+
+def _downsample_samples(
+    samples: Sequence[TrackSample],
+    max_points: int,
+) -> list[TrackSample]:
+    deduplicated: list[TrackSample] = []
+    last_key: tuple[float, float] | None = None
+    for sample in samples:
+        key = (sample.latitude, sample.longitude)
+        if key != last_key:
+            deduplicated.append(sample)
+            last_key = key
+    if max_points <= 1 or len(deduplicated) <= max_points:
+        return deduplicated
+    if max_points == 2:
+        return [deduplicated[0], deduplicated[-1]]
+    step = (len(deduplicated) - 1) / (max_points - 1)
+    result: list[TrackSample] = []
+    last_index = -1
+    for position in range(max_points):
+        index = round(position * step)
+        if index == last_index:
+            continue
+        result.append(deduplicated[index])
+        last_index = index
+    return result
 
 
 def downsample_points(
@@ -253,11 +353,14 @@ def _max_point_gap_m(points: Sequence[tuple[float, float]]) -> float:
 def _split_into_chunks[T](
     points: Sequence[T],
     max_points: int,
+    overlap: int = 0,
 ) -> list[list[T]]:
     if len(points) < 2 or max_points < 2:
         return []
     if len(points) <= max_points:
         return [list(points)]
+    safe_overlap = max(0, min(overlap, max_points - 1))
+    step = max_points - safe_overlap
 
     chunks: list[list[T]] = []
     start = 0
@@ -268,20 +371,35 @@ def _split_into_chunks[T](
             chunks.append(chunk)
         if end >= len(points):
             break
-        start = end - 1
+        start += step
     return chunks
 
 
 def build_matching_chunks(
-    points: Sequence[tuple[float, float]],
+    points: Sequence[Any],
     *,
     max_points: int = MATCHING_MAX_POINTS,
-) -> list[list[tuple[float, float]]]:
+    overlap: int = MATCHING_CHUNK_OVERLAP,
+) -> list[list[TrackSample]]:
     """Build overlapping provider requests from real GPS points."""
     # Keep up to four full requests worth of raw points before downsampling;
     # shorter tracks keep every original point and are only chunked.
-    base_points = downsample_points(points, max_points=max_points * 4)
-    return _split_into_chunks(base_points, max_points)
+    samples = _downsample_samples(_normalize_samples(points), max_points=max_points * 4)
+    if len(samples) < 2:
+        return []
+    headings = _headings_for_points(
+        [(sample.latitude, sample.longitude) for sample in samples]
+    )
+    headed = [
+        TrackSample(
+            latitude=sample.latitude,
+            longitude=sample.longitude,
+            timestamp=sample.timestamp,
+            heading=heading,
+        )
+        for sample, heading in zip(samples, headings, strict=True)
+    ]
+    return _split_into_chunks(headed, max_points, overlap)
 
 
 def _decode_polyline_value(encoded: str, index: int) -> tuple[int, int]:
@@ -614,7 +732,7 @@ class MapMatcher:
 
     async def async_match(
         self,
-        points: Sequence[tuple[float, float]],
+        points: Sequence[Any],
     ) -> MatchResult:
         """Request a matched route and validate its plausibility."""
         if not self.config.active:
@@ -623,15 +741,8 @@ class MapMatcher:
                 "Map matching is not enabled or configured",
             )
 
-        raw_points: list[tuple[float, float]] = []
-        for raw in points:
-            try:
-                latitude = float(raw[0])
-                longitude = float(raw[1])
-            except (IndexError, TypeError, ValueError):
-                continue
-            if _valid_coordinate(latitude, longitude):
-                raw_points.append((latitude, longitude))
+        raw_samples = _normalize_samples(points)
+        raw_points = [(sample.latitude, sample.longitude) for sample in raw_samples]
         if len(raw_points) < 2:
             raise MapMatchingError(
                 "insufficient_track",
@@ -648,7 +759,7 @@ class MapMatcher:
             )
 
         try:
-            chunks = build_matching_chunks(raw_points)
+            chunks = build_matching_chunks(raw_samples)
             if not chunks:
                 raise MapMatchingError(
                     "insufficient_track",
@@ -662,7 +773,15 @@ class MapMatcher:
                 else:
                     results.append(await self._async_osrm(chunk))
 
-            result = self._combine_results(results, self.config.provider)
+            if len(results) == 1:
+                result = results[0]
+            elif all(item.path_count == 1 for item in results):
+                result = self._combine_chunk_results(
+                    chunks, results, self.config.provider
+                )
+            else:
+                result = self._combine_results(results, self.config.provider)
+
             if result.path_count > len(chunks):
                 raise MapMatchingError(
                     "implausible_result",
@@ -689,6 +808,50 @@ class MapMatcher:
         except MapMatchingError as err:
             err.details = {**err.details, "source": "trace_route"}
             raise
+
+    @staticmethod
+    def _combine_chunk_results(
+        chunks: Sequence[Sequence[TrackSample]],
+        results: Sequence[MatchResult],
+        provider: str,
+    ) -> MatchResult:
+        geometry: list[tuple[float, float]] = list(results[0].geometry)
+        for chunk_index in range(1, len(results)):
+            result = results[chunk_index]
+            seam_sample = chunks[chunk_index - 1][-1]
+            seam_coord = (seam_sample.latitude, seam_sample.longitude)
+            seam_index = min(
+                range(len(result.geometry)),
+                key=lambda index: _haversine_m(result.geometry[index], seam_coord),
+            )
+            seam_point = result.geometry[seam_index]
+            seam_gap = _haversine_m(geometry[-1], seam_point)
+            if seam_gap > MATCHING_MAX_SEAM_GAP_M:
+                raise MapMatchingError(
+                    "implausible_result",
+                    "Matched chunks do not meet at the shared waypoint",
+                    details={
+                        "check": "chunk_seam_gap",
+                        "chunk_index": chunk_index + 1,
+                        "seam_gap_m": round(seam_gap, 1),
+                        "tolerance_m": MATCHING_MAX_SEAM_GAP_M,
+                        "chunks": len(results),
+                        "geometry_points": len(geometry) + len(result.geometry),
+                    },
+                )
+            tail = list(result.geometry[seam_index:])
+            if geometry and tail and geometry[-1] == tail[0]:
+                tail = tail[1:]
+            geometry.extend(tail)
+
+        path_distance_m = _path_distance_m(geometry)
+        return MatchResult(
+            geometry=tuple(geometry),
+            distance_m=path_distance_m,
+            provider=provider,
+            path_distance_m=path_distance_m,
+            path_count=sum(item.path_count for item in results),
+        )
 
     @staticmethod
     def _combine_results(
@@ -721,12 +884,20 @@ class MapMatcher:
 
     async def _async_valhalla(
         self,
-        points: Sequence[tuple[float, float]],
+        points: Sequence[TrackSample],
     ) -> MatchResult:
+        shape: list[dict[str, Any]] = []
+        for sample in points:
+            item: dict[str, Any] = {
+                "lat": sample.latitude,
+                "lon": sample.longitude,
+                "heading": sample.heading,
+            }
+            if sample.timestamp is not None:
+                item["time"] = int(round(sample.timestamp))
+            shape.append(item)
         body = {
-            "shape": [
-                {"lat": latitude, "lon": longitude} for latitude, longitude in points
-            ],
+            "shape": shape,
             "costing": "auto",
             "shape_match": "map_snap",
         }
@@ -837,10 +1008,10 @@ class MapMatcher:
 
     async def _async_osrm(
         self,
-        points: Sequence[tuple[float, float]],
+        points: Sequence[TrackSample],
     ) -> MatchResult:
         coordinates = ";".join(
-            f"{longitude:.6f},{latitude:.6f}" for latitude, longitude in points
+            f"{sample.longitude:.6f},{sample.latitude:.6f}" for sample in points
         )
         params = {
             "geometries": "geojson",
@@ -849,7 +1020,23 @@ class MapMatcher:
             "annotations": "false",
             "tidy": "true",
             "gaps": "ignore",
+            "bearings": ";".join(f"{sample.heading},90" for sample in points),
         }
+        if all(sample.timestamp is not None for sample in points):
+            timestamps = [int(round(sample.timestamp or 0)) for sample in points]
+            increasing = all(
+                timestamps[index] > timestamps[index - 1]
+                for index in range(1, len(timestamps))
+            )
+            max_gap_s = max(
+                (
+                    timestamps[index] - timestamps[index - 1]
+                    for index in range(1, len(timestamps))
+                ),
+                default=0,
+            )
+            if increasing and max_gap_s <= 60:
+                params["timestamps"] = ";".join(str(value) for value in timestamps)
         payload = _require_json_object(
             await self._async_request(
                 "GET",

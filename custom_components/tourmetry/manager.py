@@ -519,17 +519,24 @@ class TourmetryManager:
         }
 
     @staticmethod
-    def _track_latlon_points(track: Any) -> list[tuple[float, float]]:
-        points: list[tuple[float, float]] = []
+    def _track_match_points(track: Any) -> list[tuple[float, float, float | None]]:
+        points: list[tuple[float, float, float | None]] = []
         if not isinstance(track, list):
             return points
         for raw in track:
             if not isinstance(raw, (list, tuple)) or len(raw) < 3:
                 continue
             try:
-                points.append((float(raw[1]), float(raw[2])))
+                latitude = float(raw[1])
+                longitude = float(raw[2])
             except (TypeError, ValueError):
                 continue
+            timestamp: float | None = None
+            try:
+                timestamp = _parse_timestamp(raw[0]).timestamp()
+            except (TypeError, ValueError):
+                timestamp = None
+            points.append((latitude, longitude, timestamp))
         return points
 
     async def async_match_journey(
@@ -588,7 +595,7 @@ class TourmetryManager:
                                 "mode": "pending",
                                 "leg_id": leg_id,
                                 "fingerprint": fingerprint,
-                                "points": self._track_latlon_points(track),
+                                "points": self._track_match_points(track),
                             }
                         )
                 vehicle_id = vehicle.vehicle_id

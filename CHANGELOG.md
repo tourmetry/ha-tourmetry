@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.5.7] - 2027-01-01
+
+### Fixed
+
+- Map matching now sends the real GPS timestamps and travel headings to Valhalla (`time`, `heading`) and OSRM (`bearings`, plus `timestamps` when consecutive samples are at most 60 seconds apart), improving carriageway and parallel-road selection at the beginning of a leg
+- Neighbouring chunks now overlap by five real raw points instead of one; shared samples keep the same globally computed heading and timestamp
+- Overlapping chunk results are stitched at the matched position of the last shared raw point, so overlap distances are not counted twice and no straight connector is drawn across the overlap
+- A chunk seam whose matched endpoints differ by more than 150 m is rejected with a `chunk_seam_gap` diagnostic instead of saving a straight off-road connector
+- Matching algorithm version bumped so existing matches created before the time/heading and seam handling changes are invalidated automatically
+
+### Added
+
+- Optional **Show raw data / Hide raw data** toggle in the trip detail; the raw GPS track is drawn as a thin dashed overlay while the matched route stays visible, and the legend reflects both route layers
+- Tests for timestamps and headings, OSRM timestamps/bearings, five-point chunk overlap, seam stitching and seam-gap rejection
+
 ## [0.5.6] - 2027-01-01
 
 ### Changed

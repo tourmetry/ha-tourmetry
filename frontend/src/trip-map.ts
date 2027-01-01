@@ -17,6 +17,8 @@ export { maplibreCss };
 const ROUTE_SOURCE = "tourmetry-route";
 const ROUTE_CASING_LAYER = "tourmetry-route-casing";
 const ROUTE_LAYER = "tourmetry-route";
+const RAW_ROUTE_SOURCE = "tourmetry-raw-route";
+const RAW_ROUTE_LAYER = "tourmetry-raw-route";
 const EMPTY_COLLECTION: FeatureCollection = {
   type: "FeatureCollection",
   features: [],
@@ -63,6 +65,7 @@ export interface TripMapRouteLine {
   coordinates: [number, number][];
   color: string;
   source?: "matched" | "gps";
+  kind?: "route" | "raw";
 }
 
 export interface TripMapData {
@@ -240,6 +243,10 @@ export class TourmetryTripMap {
       type: "geojson",
       data: EMPTY_COLLECTION,
     });
+    this.map.addSource(RAW_ROUTE_SOURCE, {
+      type: "geojson",
+      data: EMPTY_COLLECTION,
+    });
     this.map.addLayer({
       id: ROUTE_CASING_LAYER,
       type: "line",
@@ -267,6 +274,21 @@ export class TourmetryTripMap {
         "line-width": 4,
       },
     });
+    this.map.addLayer({
+      id: RAW_ROUTE_LAYER,
+      type: "line",
+      source: RAW_ROUTE_SOURCE,
+      layout: {
+        "line-join": "round",
+        "line-cap": "round",
+      },
+      paint: {
+        "line-color": "#475569",
+        "line-width": 2,
+        "line-dasharray": [2, 2],
+        "line-opacity": 0.9,
+      },
+    });
   }
 
   setData(data: TripMapData | undefined): void {
@@ -282,22 +304,36 @@ export class TourmetryTripMap {
       return;
     }
     const lines = this.data?.lines ?? [];
-    const features: Feature<LineString>[] = lines
-      .filter((line) => line.coordinates.length >= 2)
-      .map((line) => ({
-        type: "Feature",
-        properties: { color: line.color },
-        geometry: {
-          type: "LineString",
-          coordinates: line.coordinates,
-        },
-      }));
-    const collection: FeatureCollection = {
+    const toFeature = (line: TripMapRouteLine): Feature<LineString> => ({
+      type: "Feature",
+      properties: { color: line.color },
+      geometry: {
+        type: "LineString",
+        coordinates: line.coordinates,
+      },
+    });
+    const routeCollection: FeatureCollection = {
       type: "FeatureCollection",
-      features,
+      features: lines
+        .filter(
+          (line) => line.kind !== "raw" && line.coordinates.length >= 2,
+        )
+        .map(toFeature),
+    };
+    const rawCollection: FeatureCollection = {
+      type: "FeatureCollection",
+      features: lines
+        .filter(
+          (line) => line.kind === "raw" && line.coordinates.length >= 2,
+        )
+        .map(toFeature),
     };
     const source = this.map.getSource(ROUTE_SOURCE) as GeoJSONSource | undefined;
-    source?.setData(collection);
+    source?.setData(routeCollection);
+    const rawSource = this.map.getSource(RAW_ROUTE_SOURCE) as
+      | GeoJSONSource
+      | undefined;
+    rawSource?.setData(rawCollection);
     this._renderMarkers(this.data?.markers ?? []);
     if (fit) {
       this._fitData();
