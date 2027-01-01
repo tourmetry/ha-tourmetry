@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.6.0] - 2027-01-01
+
+### Added
+
+- Interactive map splitting: a leg's **Split leg** section now offers **Split on map**, which activates a crosshair map mode and highlights the selected leg while dimming other legs
+- Clicking near the selected leg's raw track computes the closest point and interpolated timestamp on the raw track, shows a split marker and preview time, and offers **Split leg here** or **Cancel**
+- Map split mode supports fullscreen, cancels with Escape without closing the map fullscreen, ignores clicks too far from the route or too close to leg boundaries, and reuses the existing `/split-leg` API
+- Map legend shows the split marker while a split point is selected
+- New German/English panel labels for the map split workflow
+
 ## [0.5.7] - 2027-01-01
 
 ### Fixed

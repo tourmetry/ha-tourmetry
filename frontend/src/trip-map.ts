@@ -43,6 +43,7 @@ const MARKER_ICONS: Record<TripMapIcon, string> = {
   refueling: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C8.5 7.5 5 11 5 15a7 7 0 0 0 14 0c0-4-3.5-7.5-7-13Z" fill="currentColor"/></svg>`,
   charging_refueling: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11.5 2 5 13h4.7L9 22l7-12h-4.8l.3-8Z" fill="currentColor"/></svg>`,
   stop: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5" fill="currentColor"/></svg>`,
+  split: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>`,
 };
 
 export type TripMapIcon =
@@ -51,7 +52,8 @@ export type TripMapIcon =
   | "charging"
   | "refueling"
   | "charging_refueling"
-  | "stop";
+  | "stop"
+  | "split";
 
 export interface TripMapMarkerData {
   longitude: number;
@@ -66,6 +68,7 @@ export interface TripMapRouteLine {
   color: string;
   source?: "matched" | "gps";
   kind?: "route" | "raw";
+  dimmed?: boolean;
 }
 
 export interface TripMapData {
@@ -84,6 +87,7 @@ export class TourmetryTripMap {
   private readonly container: HTMLElement;
   private readonly settings: TripMapSettings;
   private readonly onFallback: (active: boolean) => void;
+  private readonly onMapClick?: (position: { lng: number; lat: number }) => void;
   private readonly map: MapLibreMap;
   private data?: TripMapData;
   private markers: Marker[] = [];
@@ -104,10 +108,12 @@ export class TourmetryTripMap {
     container: HTMLElement,
     settings: TripMapSettings,
     onFallback: (active: boolean) => void,
+    onMapClick?: (position: { lng: number; lat: number }) => void,
   ) {
     this.container = container;
     this.settings = settings;
     this.onFallback = onFallback;
+    this.onMapClick = onMapClick;
     this.map = new MapLibreMap({
       container,
       style: settings.styleUrl,
@@ -124,6 +130,11 @@ export class TourmetryTripMap {
       new NavigationControl({ showCompass: false }),
       "top-right",
     );
+    if (onMapClick) {
+      this.map.on("click", (event) => {
+        onMapClick({ lng: event.lngLat.lng, lat: event.lngLat.lat });
+      });
+    }
     this._beginStyleLoad();
 
     container.addEventListener("pointerdown", this._markUserInteraction);
@@ -258,7 +269,12 @@ export class TourmetryTripMap {
       paint: {
         "line-color": "#ffffff",
         "line-width": 7,
-        "line-opacity": 0.9,
+        "line-opacity": [
+          "case",
+          ["==", ["get", "dimmed"], true],
+          0.35,
+          0.9,
+        ],
       },
     });
     this.map.addLayer({
@@ -271,7 +287,18 @@ export class TourmetryTripMap {
       },
       paint: {
         "line-color": ["coalesce", ["get", "color"], "#0f9f8f"],
-        "line-width": 4,
+        "line-width": [
+          "case",
+          ["==", ["get", "dimmed"], true],
+          3,
+          4,
+        ],
+        "line-opacity": [
+          "case",
+          ["==", ["get", "dimmed"], true],
+          0.3,
+          1,
+        ],
       },
     });
     this.map.addLayer({
@@ -286,7 +313,12 @@ export class TourmetryTripMap {
         "line-color": "#475569",
         "line-width": 2,
         "line-dasharray": [2, 2],
-        "line-opacity": 0.9,
+        "line-opacity": [
+          "case",
+          ["==", ["get", "dimmed"], true],
+          0.25,
+          0.9,
+        ],
       },
     });
   }
@@ -306,7 +338,7 @@ export class TourmetryTripMap {
     const lines = this.data?.lines ?? [];
     const toFeature = (line: TripMapRouteLine): Feature<LineString> => ({
       type: "Feature",
-      properties: { color: line.color },
+      properties: { color: line.color, dimmed: line.dimmed === true },
       geometry: {
         type: "LineString",
         coordinates: line.coordinates,

@@ -242,6 +242,16 @@ interface MatchResponse {
   error?: string;
 }
 
+interface MapSplitPreview {
+  legId: string;
+  timestamp: string;
+  latitude: number;
+  longitude: number;
+  distanceM: number;
+}
+
+type MapSplitHint = "too_far" | "too_close";
+
 type Language = "de" | "en";
 
 interface Milestone {
@@ -360,6 +370,15 @@ interface Copy {
   tripSplitByPoint: string;
   tripSplitPointPlaceholder: string;
   tripSplitAtPoint: string;
+  tripSplitOnMap: string;
+  splitMapTitle: string;
+  splitMapHint: string;
+  splitMapPreview: (time: string) => string;
+  splitMapConfirm: string;
+  splitMapCancel: string;
+  splitMapMarkerTitle: string;
+  splitMapTooFar: string;
+  splitMapTooClose: string;
   tripActionError: string;
   tripActionRunning: string;
   tripQualityLabels: Record<string, string>;
@@ -377,7 +396,7 @@ interface Copy {
 }
 
 const REPOSITORY_URL = "https://github.com/tourmetry/ha-tourmetry";
-const DEFAULT_VERSION = "0.5.7";
+const DEFAULT_VERSION = "0.6.0";
 const JOURNEY_PAGE_SIZE = 20;
 const JOURNEY_MAX_PAGE_SIZE = 200;
 const STOP_NOTABLE_MIN_DURATION_S = 240;
@@ -395,6 +414,8 @@ const DEFAULT_MATCHING_SETTINGS: MatchingSettings = {
   trigger: "manual",
 };
 const ROUTE_COLORS = ["#0f9f8f", "#2f6fed", "#d97706", "#7c3aed", "#db2777", "#0891b2"];
+const SPLIT_MAP_MAX_DISTANCE_M = 300;
+const SPLIT_MAP_EDGE_MARGIN_MS = 2000;
 
 const COPY: Record<Language, Copy> = {
   de: {
@@ -574,6 +595,18 @@ const COPY: Record<Language, Copy> = {
     tripSplitByPoint: "Oder an einem Track-Punkt:",
     tripSplitPointPlaceholder: "Punkt wählen …",
     tripSplitAtPoint: "An diesem Punkt trennen",
+    tripSplitOnMap: "Auf der Karte teilen",
+    splitMapTitle: "Etappe auf der Karte teilen",
+    splitMapHint:
+      "Auf die Route in der Karte klicken, um den Trennpunkt zu wählen.",
+    splitMapPreview: (time) => `Trennpunkt: ${time}`,
+    splitMapConfirm: "Etappe hier trennen",
+    splitMapCancel: "Abbrechen",
+    splitMapMarkerTitle: "Trennpunkt",
+    splitMapTooFar:
+      "Klick war zu weit von der Route entfernt. Bitte näher an die Route klicken.",
+    splitMapTooClose:
+      "Der Trennpunkt liegt zu nah am Anfang oder Ende der Etappe.",
     tripActionError: "Aktion konnte nicht ausgeführt werden.",
     tripActionRunning: "Wird aktualisiert …",
     tripQualityLabels: {
@@ -774,6 +807,16 @@ const COPY: Record<Language, Copy> = {
     tripSplitByPoint: "Or at a track point:",
     tripSplitPointPlaceholder: "Choose point …",
     tripSplitAtPoint: "Split at this point",
+    tripSplitOnMap: "Split on map",
+    splitMapTitle: "Split leg on the map",
+    splitMapHint: "Click the route on the map to choose the split point.",
+    splitMapPreview: (time) => `Split point: ${time}`,
+    splitMapConfirm: "Split leg here",
+    splitMapCancel: "Cancel",
+    splitMapMarkerTitle: "Split point",
+    splitMapTooFar:
+      "Click was too far from the route. Please click closer to the route.",
+    splitMapTooClose: "The split point is too close to the start or end of the leg.",
     tripActionError: "Action failed.",
     tripActionRunning: "Updating …",
     tripQualityLabels: {
@@ -897,6 +940,13 @@ const stopMarkerIcon = svg`
   </svg>
 `;
 
+const splitMarkerIcon = svg`
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="2.4"></circle>
+    <path d="M12 2v5M12 17v5M2 12h5M17 12h5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"></path>
+  </svg>
+`;
+
 export class TourmetryPanel extends LitElement {
   static properties = {
     hass: { attribute: false },
@@ -930,6 +980,9 @@ export class TourmetryPanel extends LitElement {
     _mapFallback: { state: true },
     _mapExpanded: { state: true },
     _showRawTrack: { state: true },
+    _splitModeLegId: { state: true },
+    _splitPreview: { state: true },
+    _splitHint: { state: true },
   };
 
   declare hass?: TourmetryHass;
@@ -963,6 +1016,9 @@ export class TourmetryPanel extends LitElement {
   declare _mapFallback?: boolean;
   declare _mapExpanded?: boolean;
   declare _showRawTrack?: boolean;
+  declare _splitModeLegId?: string;
+  declare _splitPreview?: MapSplitPreview;
+  declare _splitHint?: MapSplitHint;
 
   private _vehiclesRequested = false;
   private _mapSettingsRequested = false;
@@ -972,7 +1028,7 @@ export class TourmetryPanel extends LitElement {
   private _tripMap?: TourmetryTripMap;
   private _tripMapContainer?: HTMLElement;
   private _appliedMapJourney?: JourneyDetailResponse;
-  private _appliedShowRawTrack?: boolean;
+  private _appliedMapStateKey?: string;
   private readonly _autoSyncAttempted = new Set<string>();
   private readonly _autoMatchAttempted = new Set<string>();
 
@@ -985,6 +1041,169 @@ export class TourmetryPanel extends LitElement {
 
   private _toggleRawTrack(): void {
     this._showRawTrack = this._showRawTrack !== true;
+  }
+
+  private _cancelMapSplit(): void {
+    this._splitModeLegId = undefined;
+    this._splitPreview = undefined;
+    this._splitHint = undefined;
+  }
+
+  private _startMapSplit(legId: string): void {
+    if (
+      this._journeyActionRunning === true ||
+      this._journeyMatchingRunning === true ||
+      this._syncRunning === true
+    ) {
+      return;
+    }
+    const detail = this._journeyDetail;
+    if (!detail?.legs?.some((leg) => leg.id === legId)) {
+      return;
+    }
+    this._splitModeLegId = legId;
+    this._splitPreview = undefined;
+    this._splitHint = undefined;
+  }
+
+  private _haversineMeters(
+    lat1: number,
+    lon1: number,
+    lat2: number,
+    lon2: number,
+  ): number {
+    const toRad = (value: number): number => (value * Math.PI) / 180;
+    const deltaLat = toRad(lat2 - lat1);
+    const deltaLon = toRad(lon2 - lon1);
+    const a =
+      Math.sin(deltaLat / 2) ** 2 +
+      Math.cos(toRad(lat1)) *
+        Math.cos(toRad(lat2)) *
+        Math.sin(deltaLon / 2) ** 2;
+    return (
+      2 *
+      6371000 *
+      Math.asin(Math.min(1, Math.sqrt(a)))
+    );
+  }
+
+  private _nearestTrackSplit(
+    leg: JourneyLeg,
+    lng: number,
+    lat: number,
+  ): MapSplitPreview | null {
+    const points: { ms: number; lat: number; lon: number }[] = [];
+    for (const point of leg.track ?? []) {
+      if (!Array.isArray(point) || point.length < 3) {
+        continue;
+      }
+      const ms = Date.parse(point[0]);
+      const pointLat = Number(point[1]);
+      const pointLon = Number(point[2]);
+      if (
+        !Number.isFinite(ms) ||
+        !Number.isFinite(pointLat) ||
+        !Number.isFinite(pointLon)
+      ) {
+        continue;
+      }
+      points.push({ ms, lat: pointLat, lon: pointLon });
+    }
+    if (points.length < 2) {
+      return null;
+    }
+
+    const cosLat = Math.cos((lat * Math.PI) / 180);
+    const clickX = lng * cosLat;
+    const clickY = lat;
+    let best: MapSplitPreview | null = null;
+    for (let index = 1; index < points.length; index += 1) {
+      const first = points[index - 1];
+      const second = points[index];
+      const x1 = first.lon * cosLat;
+      const y1 = first.lat;
+      const x2 = second.lon * cosLat;
+      const y2 = second.lat;
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const denominator = dx * dx + dy * dy;
+      let fraction =
+        denominator > 0
+          ? ((clickX - x1) * dx + (clickY - y1) * dy) / denominator
+          : 0;
+      fraction = Math.max(0, Math.min(1, fraction));
+      const pointLat = first.lat + (second.lat - first.lat) * fraction;
+      const pointLon = first.lon + (second.lon - first.lon) * fraction;
+      const distanceM = this._haversineMeters(
+        lat,
+        lng,
+        pointLat,
+        pointLon,
+      );
+      if (best === null || distanceM < best.distanceM) {
+        const ms = first.ms + (second.ms - first.ms) * fraction;
+        best = {
+          legId: leg.id,
+          timestamp: new Date(ms).toISOString(),
+          latitude: pointLat,
+          longitude: pointLon,
+          distanceM,
+        };
+      }
+    }
+    return best;
+  }
+
+  private _handleMapClick(position: { lng: number; lat: number }): void {
+    const legId = this._splitModeLegId;
+    const journey = this._journeyDetail;
+    if (
+      !legId ||
+      !journey ||
+      journey.id !== this._selectedJourneyId ||
+      this._journeyActionRunning === true ||
+      this._journeyMatchingRunning === true ||
+      this._syncRunning === true
+    ) {
+      return;
+    }
+    const leg = journey.legs?.find((item) => item.id === legId);
+    if (!leg) {
+      return;
+    }
+    const candidate = this._nearestTrackSplit(leg, position.lng, position.lat);
+    if (
+      candidate === null ||
+      candidate.distanceM > SPLIT_MAP_MAX_DISTANCE_M
+    ) {
+      this._splitPreview = undefined;
+      this._splitHint = "too_far";
+      return;
+    }
+    const startMs = Date.parse(leg.start);
+    const endMs = Date.parse(leg.end);
+    const timestampMs = Date.parse(candidate.timestamp);
+    if (
+      Number.isFinite(startMs) &&
+      Number.isFinite(endMs) &&
+      Number.isFinite(timestampMs) &&
+      (timestampMs <= startMs + SPLIT_MAP_EDGE_MARGIN_MS ||
+        timestampMs >= endMs - SPLIT_MAP_EDGE_MARGIN_MS)
+    ) {
+      this._splitPreview = undefined;
+      this._splitHint = "too_close";
+      return;
+    }
+    this._splitHint = undefined;
+    this._splitPreview = candidate;
+    this._splitModeLegId = legId;
+  }
+
+  private _splitHintText(hint?: MapSplitHint): string {
+    if (hint === "too_close") {
+      return this.copy.splitMapTooClose;
+    }
+    return this.copy.splitMapTooFar;
   }
 
   private _providerLabel(provider?: string): string {
@@ -1089,6 +1308,10 @@ export class TourmetryPanel extends LitElement {
   }
 
   private readonly _handleKeydown = (event: KeyboardEvent): void => {
+    if (event.key === "Escape" && this._splitModeLegId !== undefined) {
+      this._cancelMapSplit();
+      return;
+    }
     if (event.key === "Escape" && this._mapExpanded === true) {
       void this._exitMapFullscreen();
     }
@@ -1912,6 +2135,45 @@ export class TourmetryPanel extends LitElement {
       font-size: 0.82rem;
     }
 
+    .split-map-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 12px;
+      margin-top: 12px;
+      padding: 10px 12px;
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      border-radius: 12px;
+      background: rgba(245, 158, 11, 0.09);
+    }
+
+    .split-map-info {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 10px;
+      min-width: 0;
+    }
+
+    .split-map-title {
+      font-size: 0.82rem;
+      font-weight: 750;
+    }
+
+    .split-map-status {
+      color: var(--tm-muted);
+      font-size: 0.8rem;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .split-map-error {
+      flex-basis: 100%;
+      margin: 0;
+      color: var(--error-color, #b3261e);
+      font-size: 0.8rem;
+    }
+
     .metric-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
@@ -2484,6 +2746,19 @@ export class TourmetryPanel extends LitElement {
       height: 7px;
     }
 
+    .map-legend-icon.split {
+      background: #f59e0b;
+    }
+
+    .map-canvas.split-mode,
+    .map-canvas.split-mode .maplibregl-canvas {
+      cursor: crosshair;
+    }
+
+    .map-canvas.split-mode .maplibregl-canvas {
+      cursor: crosshair !important;
+    }
+
     .tm-map-marker {
       display: grid;
       place-items: center;
@@ -2537,6 +2812,11 @@ export class TourmetryPanel extends LitElement {
     .tm-map-marker--stop svg {
       width: 10px;
       height: 10px;
+    }
+
+    .tm-map-marker--split {
+      background: #f59e0b;
+      cursor: default;
     }
 
     .tm-map-marker:focus-visible {
@@ -2841,17 +3121,26 @@ export class TourmetryPanel extends LitElement {
         (active) => {
           this._mapFallback = active;
         },
+        (position) => this._handleMapClick(position),
       );
       this._appliedMapJourney = undefined;
+      this._appliedMapStateKey = undefined;
     }
+    const stateKey = this._mapStateKey();
     if (
       this._appliedMapJourney !== this._mapJourney ||
-      this._appliedShowRawTrack !== this._showRawTrack
+      this._appliedMapStateKey !== stateKey
     ) {
       this._appliedMapJourney = this._mapJourney;
-      this._appliedShowRawTrack = this._showRawTrack;
+      this._appliedMapStateKey = stateKey;
       this._tripMap.setData(this._buildMapData(this._mapJourney));
     }
+  }
+
+  private _mapStateKey(): string {
+    return `${this._showRawTrack === true ? "1" : "0"}:${
+      this._splitModeLegId ?? ""
+    }:${this._splitPreview?.timestamp ?? ""}`;
   }
 
   private _destroyMap(): void {
@@ -2861,7 +3150,7 @@ export class TourmetryPanel extends LitElement {
     }
     this._tripMapContainer = undefined;
     this._appliedMapJourney = undefined;
-    this._appliedShowRawTrack = undefined;
+    this._appliedMapStateKey = undefined;
   }
 
   private async _loadVehicles(): Promise<void> {
@@ -2912,6 +3201,7 @@ export class TourmetryPanel extends LitElement {
       this._lastSync = undefined;
       this._splitPointLegId = undefined;
       this._splitPointValue = undefined;
+      this._cancelMapSplit();
       this._mapRequestId++;
       this._mapJourney = undefined;
       this._mapLoading = false;
@@ -3216,6 +3506,7 @@ export class TourmetryPanel extends LitElement {
       this._journeyMatchingErrors = [];
       this._splitPointLegId = undefined;
       this._splitPointValue = undefined;
+      this._cancelMapSplit();
       this._mapRequestId++;
       this._mapLoading = false;
       return;
@@ -3231,6 +3522,7 @@ export class TourmetryPanel extends LitElement {
     this._journeyMatchingErrors = [];
     this._splitPointLegId = undefined;
     this._splitPointValue = undefined;
+    this._cancelMapSplit();
     const mapRequestId = ++this._mapRequestId;
     this._mapLoading = true;
 
@@ -3311,6 +3603,7 @@ export class TourmetryPanel extends LitElement {
       return;
     }
 
+    this._cancelMapSplit();
     const force = detail?.matching?.all_matched === true;
     this._journeyMatchingRunning = true;
     this._journeyMatchingErrors = [];
@@ -3508,6 +3801,7 @@ export class TourmetryPanel extends LitElement {
       }
       this._splitPointLegId = undefined;
       this._splitPointValue = undefined;
+      this._cancelMapSplit();
       const nextId = firstId ?? this._journeys?.[0]?.id;
       if (nextId) {
         await this._loadJourneyDetail(nextId);
@@ -3638,6 +3932,18 @@ export class TourmetryPanel extends LitElement {
     return date.toLocaleTimeString(this._locale(), {
       hour: "2-digit",
       minute: "2-digit",
+    });
+  }
+
+  private _formatSplitTime(timestamp: string): string {
+    const date = new Date(timestamp);
+    if (Number.isNaN(date.getTime())) {
+      return timestamp;
+    }
+    return date.toLocaleTimeString(this._locale(), {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
     });
   }
 
@@ -3972,6 +4278,11 @@ export class TourmetryPanel extends LitElement {
     const hasMatchedLeg = legs.some(
       (leg) => leg.matching?.status === "matched",
     );
+    const splitLeg = legs.find((leg) => leg.id === this._splitModeLegId);
+    const splitPreview =
+      splitLeg && this._splitPreview?.legId === splitLeg.id
+        ? this._splitPreview
+        : undefined;
 
     return html`
       <div class="trip-detail">
@@ -4093,6 +4404,53 @@ export class TourmetryPanel extends LitElement {
                 : nothing}
             `
           : nothing}
+        ${splitLeg
+          ? html`
+              <div class="split-map-bar">
+                <div class="split-map-info">
+                  <span class="split-map-title">${copy.splitMapTitle}</span>
+                  <span class="split-map-status">
+                    ${splitPreview
+                      ? copy.splitMapPreview(
+                          this._formatSplitTime(splitPreview.timestamp),
+                        )
+                      : this._splitHint
+                        ? ""
+                        : copy.splitMapHint}
+                  </span>
+                </div>
+                <div class="matching-actions">
+                  ${splitPreview
+                    ? html`
+                        <button
+                          class="ghost-button small-button"
+                          type="button"
+                          ?disabled=${actionBusy}
+                          @click=${() =>
+                            void this._splitLeg(splitLeg.id, {
+                              splitAt: splitPreview.timestamp,
+                            })}
+                        >
+                          ${copy.splitMapConfirm}
+                        </button>
+                      `
+                    : nothing}
+                  <button
+                    class="ghost-button small-button"
+                    type="button"
+                    @click=${() => this._cancelMapSplit()}
+                  >
+                    ${copy.splitMapCancel}
+                  </button>
+                </div>
+                ${this._splitHint
+                  ? html`<p class="split-map-error">
+                      ${this._splitHintText(this._splitHint)}
+                    </p>`
+                  : nothing}
+              </div>
+            `
+          : nothing}
 
         <div class="metric-grid">
           <div class="metric-tile">
@@ -4199,6 +4557,19 @@ export class TourmetryPanel extends LitElement {
                         ? html`
                             <details class="leg-split">
                               <summary>${copy.tripSplitLegTitle}</summary>
+                              <div class="leg-split-section">
+                                <div class="leg-split-controls">
+                                  <button
+                                    class="ghost-button small-button"
+                                    type="button"
+                                    ?disabled=${actionBusy}
+                                    @click=${() =>
+                                      this._startMapSplit(leg.id)}
+                                  >
+                                    ${copy.tripSplitOnMap}
+                                  </button>
+                                </div>
+                              </div>
                               ${internalStops.length > 0
                                 ? html`
                                     <div class="leg-split-section">
@@ -4402,7 +4773,9 @@ export class TourmetryPanel extends LitElement {
       a.start.localeCompare(b.start),
     );
     const lines: TripMapRouteLine[] = [];
+    const splitActive = this._splitModeLegId !== undefined;
     legs.forEach((leg, index) => {
+      const dimmed = splitActive && this._splitModeLegId !== leg.id;
       const rawCoordinates: [number, number][] = [];
       for (const point of leg.track ?? []) {
         if (Array.isArray(point) && point.length >= 3) {
@@ -4432,6 +4805,7 @@ export class TourmetryPanel extends LitElement {
           color,
           source: "matched",
           kind: "route",
+          dimmed,
         });
         if (this._showRawTrack === true && rawCoordinates.length >= 2) {
           lines.push({
@@ -4439,6 +4813,7 @@ export class TourmetryPanel extends LitElement {
             color,
             source: "gps",
             kind: "raw",
+            dimmed,
           });
         }
       } else if (rawCoordinates.length >= 2) {
@@ -4447,6 +4822,7 @@ export class TourmetryPanel extends LitElement {
           color,
           source: "gps",
           kind: "route",
+          dimmed,
         });
       }
     });
@@ -4515,6 +4891,20 @@ export class TourmetryPanel extends LitElement {
         }
       }
     }
+    const preview = this._splitPreview;
+    if (
+      preview &&
+      preview.legId === this._splitModeLegId &&
+      legs.some((leg) => leg.id === preview.legId)
+    ) {
+      markers.push({
+        longitude: preview.longitude,
+        latitude: preview.latitude,
+        icon: "split",
+        title: this.copy.splitMapMarkerTitle,
+        lines: [this._formatSplitTime(preview.timestamp)],
+      });
+    }
     return { lines, markers };
   }
 
@@ -4581,12 +4971,21 @@ export class TourmetryPanel extends LitElement {
         icon: stopMarkerIcon,
       });
     }
+    if (legendIcons.has("split")) {
+      legend.push({
+        key: "split",
+        label: copy.splitMapMarkerTitle,
+        icon: splitMarkerIcon,
+      });
+    }
     return html`
       <div class="map-wrap">
         <div class="map-frame ${this._mapExpanded === true ? "expanded" : ""}">
           <div
             id="tourmetry-map"
-            class="map-canvas"
+            class="map-canvas ${this._splitModeLegId !== undefined
+              ? "split-mode"
+              : ""}"
             role="region"
             aria-label=${copy.mapLabel}
           ></div>
