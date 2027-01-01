@@ -32,14 +32,12 @@ from .const import (
     MATCHING_MAX_GEOMETRY_DISTANCE_RATIO,
     MATCHING_MAX_POINTS,
     MATCHING_MAX_RAW_DISTANCE_RATIO,
-    MATCHING_MAX_SEGMENT_M,
     MATCHING_MIN_GEOMETRY_DISTANCE_RATIO,
     MATCHING_MIN_RAW_DISTANCE_RATIO,
     MATCHING_PROVIDER_OSRM,
     MATCHING_PROVIDER_VALHALLA,
     MATCHING_PROVIDERS,
     MATCHING_REQUEST_TIMEOUT,
-    MATCHING_ROUTE_MAX_LOCATIONS,
     MATCHING_TRIGGERS,
 )
 
@@ -184,15 +182,6 @@ class MatchResult:
     source: str = "trace_route"
 
 
-@dataclass(frozen=True)
-class RouteWaypoint:
-    """A route-fallback waypoint with its direction of travel."""
-
-    latitude: float
-    longitude: float
-    heading: int
-
-
 def _valid_coordinate(latitude: float, longitude: float) -> bool:
     return (
         math.isfinite(latitude)
@@ -225,37 +214,6 @@ def _path_distance_m(points: Sequence[tuple[float, float]]) -> float:
     )
 
 
-def bearing_degrees(
-    first: tuple[float, float],
-    second: tuple[float, float],
-) -> int:
-    """Return the clockwise bearing from first to second in whole degrees."""
-    lat1 = math.radians(first[0])
-    lat2 = math.radians(second[0])
-    delta_lon = math.radians(second[1] - first[1])
-    x = math.sin(delta_lon) * math.cos(lat2)
-    y = math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(
-        delta_lon
-    )
-    if x == 0 and y == 0:
-        return 0
-    return int(round((math.degrees(math.atan2(x, y)) + 360.0) % 360.0)) % 360
-
-
-def _headings_for_points(
-    points: Sequence[tuple[float, float]],
-) -> list[int]:
-    if len(points) < 2:
-        return [0 for _ in points]
-    headings: list[int] = []
-    for index, point in enumerate(points):
-        if index == 0:
-            headings.append(bearing_degrees(point, points[1]))
-        else:
-            headings.append(bearing_degrees(points[index - 1], point))
-    return headings
-
-
 def downsample_points(
     points: Sequence[tuple[float, float]],
     max_points: int = MATCHING_MAX_POINTS,
@@ -283,37 +241,13 @@ def downsample_points(
     return sampled
 
 
-def _interpolate_segment(
-    first: tuple[float, float],
-    second: tuple[float, float],
-    max_segment_m: float,
-) -> list[tuple[float, float]]:
-    distance_m = _haversine_m(first, second)
-    if distance_m <= max_segment_m:
-        return []
-    pieces = math.ceil(distance_m / max_segment_m)
-    return [
-        (
-            first[0] + (second[0] - first[0]) * step / pieces,
-            first[1] + (second[1] - first[1]) * step / pieces,
-        )
-        for step in range(1, pieces)
-    ]
-
-
-def densify_points(
-    points: Sequence[tuple[float, float]],
-    *,
-    max_segment_m: float = MATCHING_MAX_SEGMENT_M,
-) -> list[tuple[float, float]]:
-    """Subdivide long straight segments so provider breakage limits are met."""
-    result: list[tuple[float, float]] = []
-    for index, point in enumerate(points):
-        if not result or point != result[-1]:
-            result.append(point)
-        if index + 1 < len(points):
-            result.extend(_interpolate_segment(point, points[index + 1], max_segment_m))
-    return result
+def _max_point_gap_m(points: Sequence[tuple[float, float]]) -> float:
+    if len(points) < 2:
+        return 0.0
+    return max(
+        _haversine_m(points[index - 1], points[index])
+        for index in range(1, len(points))
+    )
 
 
 def _split_into_chunks[T](
@@ -342,34 +276,12 @@ def build_matching_chunks(
     points: Sequence[tuple[float, float]],
     *,
     max_points: int = MATCHING_MAX_POINTS,
-    max_segment_m: float = MATCHING_MAX_SEGMENT_M,
 ) -> list[list[tuple[float, float]]]:
-    """Build overlapping provider requests with dense, bounded point spacing."""
-    base_points = downsample_points(points, max_points=max_points)
-    dense_points = densify_points(base_points, max_segment_m=max_segment_m)
-    return _split_into_chunks(dense_points, max_points)
-
-
-def build_waypoint_chunks(
-    points: Sequence[tuple[float, float]],
-    *,
-    max_points: int = MATCHING_MAX_POINTS,
-    max_locations: int = MATCHING_ROUTE_MAX_LOCATIONS,
-) -> list[list[RouteWaypoint]]:
-    """Build overlapping routing requests from real GPS points with headings."""
-    base_points = downsample_points(points, max_points=max_points)
-    if len(base_points) < 2:
-        return []
-    headings = _headings_for_points(base_points)
-    waypoints = [
-        RouteWaypoint(
-            latitude=latitude,
-            longitude=longitude,
-            heading=heading,
-        )
-        for (latitude, longitude), heading in zip(base_points, headings, strict=True)
-    ]
-    return _split_into_chunks(waypoints, max_locations)
+    """Build overlapping provider requests from real GPS points."""
+    # Keep up to four full requests worth of raw points before downsampling;
+    # shorter tracks keep every original point and are only chunked.
+    base_points = downsample_points(points, max_points=max_points * 4)
+    return _split_into_chunks(base_points, max_points)
 
 
 def _decode_polyline_value(encoded: str, index: int) -> tuple[int, int]:
@@ -518,6 +430,7 @@ def _validate_match_result(
         "geometry_points": geometry_points,
         "raw_points": raw_point_count,
         "paths": result.path_count,
+        "max_point_gap_m": round(_max_point_gap_m(raw_points), 1),
     }
     if geometry_points < 2:
         raise MapMatchingError(
@@ -734,7 +647,6 @@ class MapMatcher:
                 "Unsupported map matching provider",
             )
 
-        trace_error: MapMatchingError | None = None
         try:
             chunks = build_matching_chunks(raw_points)
             if not chunks:
@@ -769,57 +681,19 @@ class MapMatcher:
                         "geometry_points": len(result.geometry),
                         "raw_points": len(raw_points),
                         "raw_distance_m": round(_path_distance_m(raw_points), 1),
+                        "max_point_gap_m": round(_max_point_gap_m(raw_points), 1),
                     },
                 )
             _validate_match_result(result, raw_points)
             return result
         except MapMatchingError as err:
             err.details = {**err.details, "source": "trace_route"}
-            if not self._should_route_fallback(err):
-                raise
-            trace_error = err
-
-        try:
-            route_result = await self._async_route_fallback(raw_points)
-            _validate_match_result(route_result, raw_points)
-            return route_result
-        except MapMatchingError as err:
-            details = {**err.details, "source": "route_fallback"}
-            if trace_error is not None:
-                details.setdefault("fallback_from", trace_error.code)
-            err.details = details
             raise
-
-    @staticmethod
-    def _should_route_fallback(err: MapMatchingError) -> bool:
-        return err.code in {"implausible_result", "provider_error"}
-
-    async def _async_route_fallback(
-        self,
-        raw_points: Sequence[tuple[float, float]],
-    ) -> MatchResult:
-        chunks = build_waypoint_chunks(raw_points)
-        if not chunks:
-            raise MapMatchingError(
-                "insufficient_track",
-                "Track has fewer than two distinct valid points",
-            )
-        results: list[MatchResult] = []
-        for chunk in chunks:
-            if self.config.provider == MATCHING_PROVIDER_VALHALLA:
-                results.append(await self._async_valhalla_route(chunk))
-            else:
-                results.append(await self._async_osrm_route(chunk))
-        return self._combine_results(
-            results, self.config.provider, source="route_fallback"
-        )
 
     @staticmethod
     def _combine_results(
         results: Sequence[MatchResult],
         provider: str,
-        *,
-        source: str = "trace_route",
     ) -> MatchResult:
         geometry: list[tuple[float, float]] = []
         distance_m = 0.0
@@ -843,7 +717,6 @@ class MapMatcher:
             provider=provider,
             path_distance_m=path_distance_m,
             path_count=path_count,
-            source=source,
         )
 
     async def _async_valhalla(
@@ -861,33 +734,6 @@ class MapMatcher:
             await self._async_request(
                 "POST",
                 f"{self.config.url}/trace_route",
-                json_body=body,
-                extra_headers={"Content-Type": "application/json"},
-            )
-        )
-        return self._parse_valhalla(payload)
-
-    async def _async_valhalla_route(
-        self,
-        points: Sequence[RouteWaypoint],
-    ) -> MatchResult:
-        locations: list[dict[str, Any]] = []
-        last_index = len(points) - 1
-        for index, waypoint in enumerate(points):
-            locations.append(
-                {
-                    "lat": waypoint.latitude,
-                    "lon": waypoint.longitude,
-                    "heading": waypoint.heading,
-                    "heading_tolerance": 90,
-                    "type": "break" if index in (0, last_index) else "through",
-                }
-            )
-        body = {"locations": locations, "costing": "auto"}
-        payload = _require_json_object(
-            await self._async_request(
-                "POST",
-                f"{self.config.url}/route",
                 json_body=body,
                 extra_headers={"Content-Type": "application/json"},
             )
@@ -1013,30 +859,6 @@ class MapMatcher:
         )
         return self._parse_osrm(payload)
 
-    async def _async_osrm_route(
-        self,
-        points: Sequence[RouteWaypoint],
-    ) -> MatchResult:
-        coordinates = ";".join(
-            f"{waypoint.longitude:.6f},{waypoint.latitude:.6f}" for waypoint in points
-        )
-        bearings = ";".join(f"{waypoint.heading},90" for waypoint in points)
-        params = {
-            "geometries": "geojson",
-            "overview": "full",
-            "steps": "false",
-            "annotations": "false",
-            "bearings": bearings,
-        }
-        payload = _require_json_object(
-            await self._async_request(
-                "GET",
-                f"{self.config.url}/route/v1/driving/{coordinates}",
-                params=params,
-            )
-        )
-        return self._parse_osrm_route(payload)
-
     def _parse_osrm(self, payload: dict[str, Any]) -> MatchResult:
         code = payload.get("code")
         if code != "Ok":
@@ -1095,66 +917,4 @@ class MapMatcher:
             geometry=tuple(geometry),
             distance_m=distance_m,
             provider=MATCHING_PROVIDER_OSRM,
-        )
-
-    def _parse_osrm_route(self, payload: dict[str, Any]) -> MatchResult:
-        code = payload.get("code")
-        if code != "Ok":
-            raise MapMatchingError(
-                "provider_error",
-                f"OSRM returned {code or 'an unknown error'}",
-            )
-        routes = payload.get("routes")
-        if not isinstance(routes, list) or not routes:
-            raise MapMatchingError(
-                "invalid_response",
-                "OSRM response contains no routes",
-                fatal=True,
-            )
-
-        geometry: list[tuple[float, float]] = []
-        distance_m = 0.0
-        for route in routes:
-            if not isinstance(route, dict):
-                raise MapMatchingError(
-                    "invalid_response",
-                    "OSRM response contains an invalid route",
-                    fatal=True,
-                )
-            route_geometry = route.get("geometry")
-            if not isinstance(route_geometry, dict):
-                raise MapMatchingError(
-                    "invalid_response",
-                    "OSRM response contains no geometry",
-                    fatal=True,
-                )
-            points = _parse_geometry_coordinates(
-                route_geometry.get("coordinates"),
-                lon_lat_order=True,
-            )
-            if geometry and points and geometry[-1] == points[0]:
-                geometry.extend(points[1:])
-            else:
-                geometry.extend(points)
-            raw_distance = route.get("distance")
-            if not isinstance(raw_distance, (int, float)):
-                raise MapMatchingError(
-                    "invalid_response",
-                    "OSRM response contains no distance",
-                    fatal=True,
-                )
-            distance_m += float(raw_distance)
-
-        if not geometry or not math.isfinite(distance_m) or distance_m <= 0:
-            raise MapMatchingError(
-                "invalid_response",
-                "OSRM response contains no usable route",
-                fatal=True,
-            )
-        return MatchResult(
-            geometry=tuple(geometry),
-            distance_m=distance_m,
-            provider=MATCHING_PROVIDER_OSRM,
-            path_distance_m=_path_distance_m(geometry),
-            path_count=len(routes),
         )

@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.5.6] - 2027-01-01
+
+### Changed
+
+- Removed the provider routing (`/route`) fallback entirely; TourMetry no longer invents road routes between sparse GPS points or draws routes that were not driven
+- Map matching now sends only real raw GPS points in overlapping chunks of at most 100 points, without synthetic straight-line interpolation; tracks with more than 400 raw points are downsampled before chunking to keep the number of requests bounded
+- Fragmented or incomplete map matching results are rejected and the raw track stays visible with a specific per-leg diagnostic instead of a fallback route
+- Discontinuity diagnostics include `max_point_gap_m`; the panel names the largest GPS gap and points to Valhalla's `meili.default.breakage_distance` setting
+- Matching algorithm version bumped so routes created with the removed routing fallback or synthetic densification are invalidated automatically
+
+### Documentation
+
+- README documents increasing Valhalla's `meili.default.breakage_distance` in `custom_files/valhalla.json` (for example to 20000 m) and restarting the container without rebuilding tiles
+
 ## [0.5.5] - 2027-01-01
 
 ### Fixed

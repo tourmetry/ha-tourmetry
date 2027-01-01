@@ -12,5 +12,5 @@
   "issue_tracker": "https://github.com/tourmetry/ha-tourmetry/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.5.5"
+  "version": "0.5.6"
 }

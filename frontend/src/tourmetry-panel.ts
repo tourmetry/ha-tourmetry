@@ -334,6 +334,7 @@ interface Copy {
     matched: string,
   ) => string;
   matchingImplausibleRawMismatch: (matched: string, raw: string) => string;
+  matchingImplausibleDiscontinuousPaths: (gap: string) => string;
   matchingImplausibleEndpointStart: (drift: string, tolerance: string) => string;
   matchingImplausibleEndpointEnd: (drift: string, tolerance: string) => string;
   matchingImplausibleEndpointBoth: (
@@ -373,7 +374,7 @@ interface Copy {
 }
 
 const REPOSITORY_URL = "https://github.com/tourmetry/ha-tourmetry";
-const DEFAULT_VERSION = "0.5.5";
+const DEFAULT_VERSION = "0.5.6";
 const JOURNEY_PAGE_SIZE = 20;
 const JOURNEY_MAX_PAGE_SIZE = 200;
 const STOP_NOTABLE_MIN_DURATION_S = 240;
@@ -542,6 +543,8 @@ const COPY: Record<Language, Copy> = {
       `Geometrie (${geometry}) und gemeldete Distanz (${matched}) passen nicht zusammen.`,
     matchingImplausibleRawMismatch: (matched, raw) =>
       `Gematchte Distanz (${matched}) passt nicht zur Rohdistanz (${raw}).`,
+    matchingImplausibleDiscontinuousPaths: (gap) =>
+      `Die GPS-Punkte liegen teilweise zu weit auseinander (größte Lücke ${gap}). Erhöhe bei Valhalla meili.default.breakage_distance (z. B. auf 20000) oder verwende eine höhere Punktdichte.`,
     matchingImplausibleEndpointStart: (drift, tolerance) =>
       `Startpunkt weicht ${drift} vom Roh-Track ab (erlaubt ${tolerance}).`,
     matchingImplausibleEndpointEnd: (drift, tolerance) =>
@@ -736,6 +739,8 @@ const COPY: Record<Language, Copy> = {
       `Geometry (${geometry}) and reported distance (${matched}) do not fit together.`,
     matchingImplausibleRawMismatch: (matched, raw) =>
       `Matched distance (${matched}) does not fit the raw distance (${raw}).`,
+    matchingImplausibleDiscontinuousPaths: (gap) =>
+      `Some GPS points are too far apart (largest gap ${gap}). Increase Valhalla's meili.default.breakage_distance (for example to 20000) or use a higher track point density.`,
     matchingImplausibleEndpointStart: (drift, tolerance) =>
       `Start point deviates ${drift} from the raw track (allowed ${tolerance}).`,
     matchingImplausibleEndpointEnd: (drift, tolerance) =>
@@ -1014,6 +1019,12 @@ export class TourmetryPanel extends LitElement {
       const raw = this._distanceDetail(details.raw_distance_m);
       if (matched !== null && raw !== null) {
         return copy.matchingImplausibleRawMismatch(matched, raw);
+      }
+    }
+    if (check === "discontinuous_paths") {
+      const gap = this._distanceDetail(details.max_point_gap_m);
+      if (gap !== null) {
+        return copy.matchingImplausibleDiscontinuousPaths(gap);
       }
     }
     if (check === "endpoint_drift") {

@@ -34203,7 +34203,7 @@ var wY = "tourmetry-route", TY = "tourmetry-route-casing", EY = "tourmetry-route
 	}
 }, 
 // src/tourmetry-panel.ts
-aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.5.5", sX = 20, cX = 200, lX = 240, uX = {
+aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.5.6", sX = 20, cX = 200, lX = 240, uX = {
 	style: "openfreemap_liberty",
 	style_url: "https://tiles.openfreemap.org/styles/liberty",
 	attribution: "OpenFreeMap · © OpenMapTiles · Data from OpenStreetMap",
@@ -34342,6 +34342,7 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.5.5", sX = 20, cX = 20
 		matchingImplausibleInvalidDistance: "Die gematchte Distanz ist nicht positiv und wurde verworfen.",
 		matchingImplausibleGeometryMismatch: (e, t) => `Geometrie (${e}) und gemeldete Distanz (${t}) passen nicht zusammen.`,
 		matchingImplausibleRawMismatch: (e, t) => `Gematchte Distanz (${e}) passt nicht zur Rohdistanz (${t}).`,
+		matchingImplausibleDiscontinuousPaths: (e) => `Die GPS-Punkte liegen teilweise zu weit auseinander (größte Lücke ${e}). Erhöhe bei Valhalla meili.default.breakage_distance (z. B. auf 20000) oder verwende eine höhere Punktdichte.`,
 		matchingImplausibleEndpointStart: (e, t) => `Startpunkt weicht ${e} vom Roh-Track ab (erlaubt ${t}).`,
 		matchingImplausibleEndpointEnd: (e, t) => `Endpunkt weicht ${e} vom Roh-Track ab (erlaubt ${t}).`,
 		matchingImplausibleEndpointBoth: (e, t, n) => `Start- und Endpunkt weichen vom Roh-Track ab (Start ${e}, Ende ${t}; erlaubt ${n}).`,
@@ -34503,6 +34504,7 @@ aX = "https://github.com/tourmetry/ha-tourmetry", oX = "0.5.5", sX = 20, cX = 20
 		matchingImplausibleInvalidDistance: "The matched distance is not positive and was discarded.",
 		matchingImplausibleGeometryMismatch: (e, t) => `Geometry (${e}) and reported distance (${t}) do not fit together.`,
 		matchingImplausibleRawMismatch: (e, t) => `Matched distance (${e}) does not fit the raw distance (${t}).`,
+		matchingImplausibleDiscontinuousPaths: (e) => `Some GPS points are too far apart (largest gap ${e}). Increase Valhalla's meili.default.breakage_distance (for example to 20000) or use a higher track point density.`,
 		matchingImplausibleEndpointStart: (e, t) => `Start point deviates ${e} from the raw track (allowed ${t}).`,
 		matchingImplausibleEndpointEnd: (e, t) => `End point deviates ${e} from the raw track (allowed ${t}).`,
 		matchingImplausibleEndpointBoth: (e, t, n) => `Start and end point deviate from the raw track (start ${e}, end ${t}; allowed ${n}).`,
@@ -34690,6 +34692,10 @@ var vX = he`
 		if (n === "raw_distance_mismatch") {
 			let n = this._distanceDetail(e.matched_distance_m), r = this._distanceDetail(e.raw_distance_m);
 			if (n !== null && r !== null) return t.matchingImplausibleRawMismatch(n, r);
+		}
+		if (n === "discontinuous_paths") {
+			let n = this._distanceDetail(e.max_point_gap_m);
+			if (n !== null) return t.matchingImplausibleDiscontinuousPaths(n);
 		}
 		if (n === "endpoint_drift") {
 			let n = this._asNumber(e.start_drift_m), r = this._asNumber(e.end_drift_m), i = this._asNumber(e.tolerance_m);
